@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "ZENTRIX AI",
+    "slug": "ramzi-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#050B16",
+    "android": {
+      "package": "com.ramziai.assistant",
+      "versionCode": 1,
+      "permissions": [
+        "INTERNET"
+      ]
+    }
+  }
+}
