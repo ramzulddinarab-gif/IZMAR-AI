@@ -191,7 +191,7 @@ app.post("/chat", async (req, res) => {
   } catch (err) {
     console.error("ZENTRIX AI request failed:", err.status, err.message);
     res.status(500).json({ error: "ZENTRIX AI is temporarily unavailable." });
-  }
+  } 
 });
 
 const port = process.env.PORT || 3000;
