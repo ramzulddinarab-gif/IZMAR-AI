@@ -7,7 +7,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "web": "expo start --web",
-    "dev": "expo start --web"
+    "dev": "expo start --web",
+    "build:web": "expo export --platform web"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
@@ -21,7 +22,11 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
     "react-native-svg": "15.16.0",
-    "react-native-web": "^0.21.4"
+    "react-native-web": "^0.21.4",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "openai": "^4.77.0"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2"

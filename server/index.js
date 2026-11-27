@@ -121,9 +121,11 @@ async function askWithFallback(messages) {
   throw lastError;
 }
 
-app.get("/", (_req, res) => res.json({ service: "ZENTRIX AI backend", status: "online" }));
+app.get(["/", "/api/health"], (_req, res) =>
+  res.json({ service: "ZENTRIX AI backend", status: "online" })
+);
 
-app.post("/chat", async (req, res) => {
+app.post(["/chat", "/api/chat"], async (req, res) => {
   try {
     const { message, history = [] } = req.body || {};
     if (typeof message !== "string" || !message.trim()) {
@@ -194,5 +196,11 @@ app.post("/chat", async (req, res) => {
   }
 });
 
-const port = process.env.PORT || 3000;
-app.listen(port, () => console.log(`ZENTRIX AI server listening on ${port}`));
+if (require.main === module) {
+  const port = process.env.PORT || 3000;
+  app.listen(port, () =>
+    console.log(`ZENTRIX AI server listening on ${port}`)
+  );
+}
+
+module.exports = app;
