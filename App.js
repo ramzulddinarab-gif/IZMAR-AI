@@ -10,8 +10,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
 const API_URL =
-  Platform.OS === "web"
-    ? ""
+  Platform.OS === "web" &&
+  window.location.hostname === "localhost"
+    ? "http://localhost:3000"
     : "https://izmar-ai.vercel.app";
 const STORAGE_KEY = "zentrix_chats_v1";
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
@@ -124,7 +125,7 @@ export default function App() {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90000);
-      const response = await fetch(`${API_URL}/api/chat`, {
+      const response = await fetch(`${API_URL}/chat`, {
         signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
