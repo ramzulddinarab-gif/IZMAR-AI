@@ -10,8 +10,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
 const API_URL =
-  process.env.EXPO_PUBLIC_API_URL ||
-  (Platform.OS === "web" ? "" : "https://YOUR-VERCEL-DOMAIN");
+  Platform.OS === "web"
+    ? ""
+    : "https://izmar-ai.vercel.app";
 const STORAGE_KEY = "zentrix_chats_v1";
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
