@@ -9,7 +9,9 @@ import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizont
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
-const API_URL = "http://localhost:3000";
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  (Platform.OS === "web" ? "" : "https://YOUR-VERCEL-DOMAIN");
 const STORAGE_KEY = "zentrix_chats_v1";
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
@@ -121,7 +123,7 @@ export default function App() {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90000);
-      const response = await fetch(`${API_URL}/chat`, {
+      const response = await fetch(`${API_URL}/api/chat`, {
         signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
