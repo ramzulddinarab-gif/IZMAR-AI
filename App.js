@@ -5,7 +5,8 @@ import {
 } from "react-native";
 import * as Speech from "expo-speech";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X } from "lucide-react-native";
+import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip } from "lucide-react-native";
+import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
@@ -15,9 +16,47 @@ const API_URL =
     ? "http://localhost:3000"
     : "https://izmar-ai.vercel.app";
 const STORAGE_KEY = "zentrix_chats_v1";
+const TEXT_EXT = /\.(txt|md|csv|json|js|jsx|ts|tsx|py|html|css|xml|yml|yaml|log|java|c|cpp|cs|go|rs|sql|sh)$/i;
+const MAX_TEXT_CHARS = 200000;
+const MAX_PDF_BYTES = 2.5 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 2.5 * 1024 * 1024;
+
+async function shrinkImage(blob) {
+  if (Platform.OS !== "web" || typeof createImageBitmap !== "function") return blob;
+  if (blob.size < 800 * 1024) return blob;
+  try {
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return await new Promise(res => canvas.toBlob(b => res(b || blob), "image/jpeg", 0.85));
+  } catch (e) {
+    return blob;
+  }
+}
+const MAX_FILES = 3;
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
-const cleanText = t => String(t).replace(/\*\*/g, "").replace(/^(\s*)\*\s+/gm, "$1- ").replace(/\*([^*\n]+)\*/g, "$1");
+const cleanText = t => String(t)
+  .replace(/<br\s*\/?>/gi, "\n")
+  .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+  .replace(/^\s*(-{3,}|_{3,}|={3,})\s*$/gm, "")
+  .replace(/\*\*/g, "")
+  .replace(/^(\s*)\*\s+/gm, "$1- ")
+  .replace(/\*([^*\n]+)\*/g, "$1")
+  .replace(/\n{3,}/g, "\n\n")
+  .trim();
 
 function IconButton({ icon: Icon, label, onPress, active, disabled }) {
   return (
@@ -67,6 +106,8 @@ export default function App() {
   const [availableVoices, setAvailableVoices] = useState([]);
   const [speakingId, setSpeakingId] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
+  const [files, setFiles] = useState([]);
+  const [fileError, setFileError] = useState("");
     const listRef = useRef(null);
 
     useEffect(() => {
@@ -115,13 +156,64 @@ export default function App() {
     ]);
   }, [messages]);
 
+  async function pickFiles() {
+    if (busy) return;
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["text/*", "application/pdf", "application/json", "image/*"],
+        multiple: true,
+        copyToCacheDirectory: true
+      });
+      if (result.canceled) return;
+      const added = [];
+      const problems = [];
+      for (const asset of result.assets) {
+        const name = asset.name || "file";
+        const mime = asset.mimeType || "";
+        const isPdf = /\.pdf$/i.test(name) || mime === "application/pdf";
+        const isText = TEXT_EXT.test(name) || mime.startsWith("text/") || mime === "application/json";
+        const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
+        if (isImage) {
+          const blob = await (await fetch(asset.uri)).blob();
+          const small = await shrinkImage(blob);
+          if (small.size > MAX_IMAGE_BYTES) { problems.push(`${name}: over 2.5 MB, use a smaller photo`); continue; }
+          const imgMime = /^image\/(png|jpe?g|webp)$/i.test(mime)
+            ? mime
+            : (/\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : "image/jpeg");
+          added.push({ name, kind: "image", mime: /^image\/(png|jpe?g|webp)$/i.test(small.type) ? small.type : imgMime, data: await blobToBase64(small) });
+          continue;
+        }
+        if (!isPdf && !isText) { problems.push(`${name}: unsupported type`); continue; }
+        if (isPdf) {
+          const blob = await (await fetch(asset.uri)).blob();
+          if (blob.size > MAX_PDF_BYTES) { problems.push(`${name}: over 2.5 MB`); continue; }
+          added.push({ name, kind: "pdf", data: await blobToBase64(blob) });
+        } else {
+          const content = await (await fetch(asset.uri)).text();
+          if (content.length > MAX_TEXT_CHARS) { problems.push(`${name}: too large`); continue; }
+          added.push({ name, kind: "text", content });
+        }
+      }
+      setFiles(prev => [...prev, ...added].slice(0, MAX_FILES));
+      setFileError(problems.join(" | "));
+    } catch (e) {
+      setFileError("Could not read that file.");
+    }
+  }
+
   async function sendMessage() {
-    const text = input.trim();
+    const attached = files;
+    const fileContext = Object.values(
+      messages.flatMap(m => m.files || []).reduce((acc, f) => ({ ...acc, [f.name]: f }), {})
+    ).filter(f => !attached.some(a => a.name === f.name)).slice(-3);
+    const text = input.trim() || (files.length ? "Please read the attached file(s) and summarize them." : "");
     if (!text || busy) return;
-    const next = [...messages, { id: newId(), role: "user", content: text }];
+    const next = [...messages, { id: newId(), role: "user", content: text, fileNames: attached.map(f => f.name) }];
     setMessages(next);
     setInput("");
-    setBusy(true);
+    setFiles([]);
+      setFileError("");
+      setBusy(true);
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90000);
@@ -131,6 +223,8 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
+          attachments: attached,
+          fileContext,
           history: next
             .filter(m => m.id !== "welcome")
             .slice(-13, -1)
@@ -146,7 +240,8 @@ export default function App() {
         id: replyId,
         role: "assistant",
         content: reply,
-        sources: Array.isArray(data.sources) ? data.sources : []
+        sources: Array.isArray(data.sources) ? data.sources : [],
+        files: Array.isArray(data.files) ? data.files : []
       }]);
       if (speakReplies) {
         const preferred = availableVoices.find(v => {
@@ -264,6 +359,9 @@ export default function App() {
       <View style={[styles.bubble, mine ? styles.userBubble : styles.aiBubble]}>
         <Text style={styles.role}>{mine ? "YOU" : "ZENTRIX AI"}</Text>
                 <RichText text={cleanText(item.content)} />
+                {item.fileNames && item.fileNames.length > 0 && (
+                  <Text style={styles.fileNote}>{"📎 " + item.fileNames.join(", ")}</Text>
+                )}
         {!mine && item.sources && item.sources.length > 0 && (
           <View style={styles.sourceRow}>
             <Text style={styles.sourceLabel}>Sources:</Text>
@@ -357,7 +455,24 @@ export default function App() {
           </TouchableOpacity>
         </View>
 
+        {(files.length > 0 || fileError) ? (
+          <View style={styles.fileRow}>
+            {files.map((f, i) => (
+              <View key={f.name + i} style={styles.fileChip}>
+                <Text style={styles.fileChipText} numberOfLines={1}>📎 {f.name}</Text>
+                <TouchableOpacity onPress={() => setFiles(prev => prev.filter((_, idx) => idx !== i))}>
+                  <Text style={styles.stripDelete}>✕</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+            {fileError ? <Text style={styles.fileError}>{fileError}</Text> : null}
+          </View>
+        ) : null}
+
         <View style={styles.composer}>
+          <TouchableOpacity style={styles.attachBtn} onPress={pickFiles} disabled={busy}>
+            <Paperclip size={18} color="#9BDFFF" strokeWidth={2.2} />
+          </TouchableOpacity>
           <TextInput
             style={styles.input}
             value={input}
@@ -369,7 +484,7 @@ export default function App() {
             maxLength={4000}
             onKeyPress={handleKeyPress}
           />
-          <TouchableOpacity style={styles.send} onPress={sendMessage} disabled={busy || !input.trim()}>
+          <TouchableOpacity style={styles.send} onPress={sendMessage} disabled={busy || (!input.trim() && !files.length)}>
             <Text style={styles.sendText}>➤</Text>
           </TouchableOpacity>
         </View>
@@ -466,5 +581,11 @@ const styles = StyleSheet.create({
   sourceRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 10 },
   sourceLabel: { color: "#7893AB", fontSize: 11, fontWeight: "700" },
   sourceChip: { borderColor: "#1D5A80", borderWidth: 1, borderRadius: 10, paddingVertical: 3, paddingHorizontal: 8, backgroundColor: "#0B2540" },
-  sourceChipText: { color: "#7FD4FF", fontSize: 11, fontWeight: "600" }
+  sourceChipText: { color: "#7FD4FF", fontSize: 11, fontWeight: "600" },
+  attachBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  fileRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingBottom: 6 },
+  fileChip: { flexDirection: "row", alignItems: "center", gap: 8, maxWidth: 260, borderColor: "#1D5A80", borderWidth: 1, borderRadius: 10, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: "#0B2540" },
+  fileChipText: { color: "#7FD4FF", fontSize: 11, fontWeight: "600", flexShrink: 1 },
+  fileError: { color: "#FF8A8A", fontSize: 11 },
+  fileNote: { color: "#7FD4FF", fontSize: 11, marginTop: 6 }
 });
