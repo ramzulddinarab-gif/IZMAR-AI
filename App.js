@@ -125,7 +125,7 @@ export default function App() {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90000);
-      const response = await fetch(`${API_URL}/chat`, {
+      const response = await fetch(`${API_URL}/api/chat`, {
         signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
