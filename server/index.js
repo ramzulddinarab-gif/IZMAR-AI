@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 const OpenAI = require("openai");
 const pdfParse = require("pdf-parse/lib/pdf-parse.js");
+const { PDFDocument, PDFName, PDFRawStream, PDFArray } = require("pdf-lib");
 
 const app = express();
 app.use(cors());
@@ -41,11 +42,44 @@ function looksReadable(text) {
   return clean / tokens.length >= 0.5 && odd / text.length < 0.03 && short / tokens.length < 0.5;
 }
 
+async function extractPdfJpegs(buf, max = 2) {
+  const doc = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false });
+  const found = [];
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const d = obj.dict;
+    if (d.get(PDFName.of("Subtype")) !== PDFName.of("Image")) continue;
+    let filter = d.get(PDFName.of("Filter"));
+    if (filter instanceof PDFArray) filter = filter.size() === 1 ? filter.get(0) : null;
+    if (filter !== PDFName.of("DCTDecode")) continue;
+    const bytes = obj.getContents();
+    if (bytes.length < 20000) continue;
+    found.push(Buffer.from(bytes));
+    if (found.length >= max) break;
+  }
+  return found;
+}
+
+async function readScannedPdf(pdfBuf) {
+  try {
+    const jpegs = await extractPdfJpegs(pdfBuf, 2);
+    const parts = [];
+    for (const [i, jpg] of jpegs.entries()) {
+      const t = await describeImage("image/jpeg", jpg.toString("base64"));
+      if (t) parts.push(jpegs.length > 1 ? `Scan ${i + 1}:\n${t}` : t);
+    }
+    return parts.join("\n\n");
+  } catch (err) {
+    console.error("Scanned PDF read failed:", err.message);
+    return "";
+  }
+}
+
 async function describeImage(mime, data) {
   const completion = await askWithFallback([{
     role: "user",
     content: [
-      { type: "text", text: "Transcribe every piece of text in this image exactly as written, keeping names, numbers, grades and tables accurate. Then add a short description of anything that is not text. Do not guess unreadable parts; mark them [unreadable]." },
+      { type: "text", text: "Transcribe every piece of text in this image exactly as written, keeping names, numbers, grades and tables accurate. Then add a short description of anything that is not text. Do not guess unreadable parts; mark them [unreadable]. Use plain text lines only, with no tables, pipes or markdown." },
       { type: "image_url", image_url: { url: `data:${mime};base64,${data}` } }
     ]
   }], VISION_MODELS);
@@ -64,8 +98,13 @@ async function readAttachments(list, extracted = []) {
     try {
       let text = "";
       if (f.kind === "pdf" && typeof f.data === "string") {
-        const parsed = await pdfParse(Buffer.from(f.data, "base64"));
+        const pdfBuf = Buffer.from(f.data, "base64");
+        const parsed = await pdfParse(pdfBuf);
         text = parsed.text || "";
+        if (!text.trim() || !looksReadable(text)) {
+          console.log(`PDF "${name}" has no usable text, reading its scanned pages with the vision model`);
+          text = await readScannedPdf(pdfBuf);
+        }
       } else if (f.kind === "image" && typeof f.data === "string" && /^image\/(png|jpe?g|webp)$/i.test(f.mime || "")) {
         text = await describeImage(f.mime, f.data);
       } else if (typeof f.content === "string") {
@@ -77,7 +116,7 @@ async function readAttachments(list, extracted = []) {
       .replace(/[ \t]+\n/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
       .trim();
-        if (f.kind === "pdf" && !looksReadable(text)) {
+        if (f.kind === "pdf" && !text) {
         blocks.push(`[Attached file: ${name}]\n(This PDF looks like a scan or photo, so its text could not be read reliably. Do not guess its contents. Tell the user you cannot read it and ask for a text-based PDF or the details typed in.)\n[End of file]`);
         continue;
       }
@@ -90,7 +129,7 @@ async function readAttachments(list, extracted = []) {
       blocks.push(`[Attached file: ${name}]\n${text.slice(0, MAX_FILE_CHARS)}${cut ? "\n...(file truncated)" : ""}\n[End of file]`);
     } catch (err) {
       console.error("Attachment read failed:", name, err.message);
-      blocks.push(`[Attached file: ${name}]\n(Could not read this file. Do not guess its contents. Tell the user it could not be read and to try again.)n[End of file]`);
+      blocks.push(`[Attached file: ${name}]\n(Could not read this file. Do not guess its contents. Tell the user it could not be read and to try again.)\n[End of file]`);
     }
   }
   if (!blocks.length) return "";
@@ -211,14 +250,14 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       const messages = [
         { role: "system", content: SYSTEM_PROMPT + `
 
-        Current date and time: ${new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })}. When asked about the date or time, trust this over your training data. You have no tools: never output tool calls, JSON, XML tags or search requests, because searches are done for you before you answer. If web search results appear below the user's message, they are newer than your training data. Use them for current facts, prefer the most recent articles, mention the source site names, and never say you lack internet access when results are provided. If the results disagree with each other, say so. Your training data ends before many recent events, so surprising news can be real: never call reports satire, fake or fabricated just because they sound unusual or you do not recognize them. Give the most weight to established news outlets and official company or government sources, give little weight to social media, forums, crypto blogs and sidebar headlines, and say clearly what is confirmed, what is only reported, and what you could not verify. Never use tables, HTML tags such as <br>, or markdown symbols. Write short plain paragraphs, and use a simple dash at the start of a line for lists. Start with a direct answer in one or two sentences. Check the dates on the articles: if a newer article shows a reversal or later development (for example someone resigned and was then reinstated), describe the current situation first and the earlier history second. Distinguish between the date an event happened and the date an article was published, and if the event date is unclear, say so instead of guessing. End with the date of the newest source you used, and if the newest source is more than a few days old, say that newer developments may exist.` },
+        Current date and time: ${new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })}. When asked about the date or time, trust this over your training data. You have no tools: never output tool calls, JSON, XML tags or search requests, because searches are done for you before you answer. If web search results appear below the user's message, they are newer than your training data. Use them for current facts, prefer the most recent articles, mention the source site names, and never say you lack internet access when results are provided. If the results disagree with each other, say so. Your training data ends before many recent events, so surprising news can be real: never call reports satire, fake or fabricated just because they sound unusual or you do not recognize them. Give the most weight to established news outlets and official company or government sources, give little weight to social media, forums, crypto blogs and sidebar headlines, and say clearly what is confirmed, what is only reported, and what you could not verify. Never use tables, HTML tags such as <br>, or markdown symbols. Write short plain paragraphs, and use a simple dash at the start of a line for lists. Start with a direct answer in one or two sentences. Check the dates on the articles: if a newer article shows a reversal or later development (for example someone resigned and was then reinstated), describe the current situation first and the earlier history second. Distinguish between the date an event happened and the date an article was published, and if the event date is unclear, say so instead of guessing. If you used web search results, end with the date of the newest source you used, and if the newest source is more than a few days old, say that newer developments may exist.` },
         ...safeHistory,
         { role: "user", content: message.slice(0, 4000) }
         ];
     const sources = [];
     const newFiles = [];
     const ctxFiles = (Array.isArray(fileContext) ? fileContext : [])
-      .filter(f => f && typeof f.name === "string" && typeof f.text === "string" && looksReadable(f.text))
+      .filter(f => f && typeof f.name === "string" && typeof f.text === "string")
       .slice(-3)
       .map(f => ({ name: f.name, kind: "text", content: f.text, ctx: true }));
     const fileText = await readAttachments(

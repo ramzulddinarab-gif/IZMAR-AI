@@ -149,7 +149,7 @@ export default function App() {
   useEffect(() => {
     if (messages.length <= 1) return;
     const firstUser = messages.find(m => m.role === "user");
-    const title = (firstUser ? firstUser.content : "New chat").replace(/\s+/g, " ").slice(0, 60);
+    const title = (firstUser ? (firstUser.auto && firstUser.fileNames && firstUser.fileNames.length ? "📎 " + firstUser.fileNames.join(", ") : firstUser.content) : "New chat").replace(/\s+/g, " ").slice(0, 60);
     setChats(prev => [
       { id: chatId, title, updatedAt: Date.now(), messages },
       ...prev.filter(c => c.id !== chatId)
@@ -183,7 +183,14 @@ export default function App() {
           added.push({ name, kind: "image", mime: /^image\/(png|jpe?g|webp)$/i.test(small.type) ? small.type : imgMime, data: await blobToBase64(small) });
           continue;
         }
-        if (!isPdf && !isText) { problems.push(`${name}: unsupported type`); continue; }
+        if (!isPdf && !isText) {
+          problems.push(
+            mime.startsWith("video/") || /\.(mp4|mov|avi|mkv|webm)$/i.test(name)
+              ? `${name}: videos are not supported yet, attach a photo or screenshot instead`
+              : `${name}: unsupported file type (use text, PDF or images)`
+          );
+          continue;
+        }
         if (isPdf) {
           const blob = await (await fetch(asset.uri)).blob();
           if (blob.size > MAX_PDF_BYTES) { problems.push(`${name}: over 2.5 MB`); continue; }
@@ -206,9 +213,10 @@ export default function App() {
     const fileContext = Object.values(
       messages.flatMap(m => m.files || []).reduce((acc, f) => ({ ...acc, [f.name]: f }), {})
     ).filter(f => !attached.some(a => a.name === f.name)).slice(-3);
-    const text = input.trim() || (files.length ? "Please read the attached file(s) and summarize them." : "");
+    const typed = input.trim();
+      const text = typed || (files.length ? "Please read the attached file(s) and summarize them." : "");
     if (!text || busy) return;
-    const next = [...messages, { id: newId(), role: "user", content: text, fileNames: attached.map(f => f.name) }];
+    const next = [...messages, { id: newId(), role: "user", content: text, auto: !typed, fileNames: attached.map(f => f.name) }];
     setMessages(next);
     setInput("");
     setFiles([]);
@@ -358,7 +366,7 @@ export default function App() {
     return (
       <View style={[styles.bubble, mine ? styles.userBubble : styles.aiBubble]}>
         <Text style={styles.role}>{mine ? "YOU" : "ZENTRIX AI"}</Text>
-                <RichText text={cleanText(item.content)} />
+                {!item.auto && <RichText text={cleanText(item.content)} />}
                 {item.fileNames && item.fileNames.length > 0 && (
                   <Text style={styles.fileNote}>{"📎 " + item.fileNames.join(", ")}</Text>
                 )}
