@@ -16,6 +16,7 @@ const API_URL =
     ? "http://localhost:3000"
     : "https://izmar-ai.vercel.app";
 const STORAGE_KEY = "zentrix_chats_v1";
+const ACCESS_KEY = process.env.EXPO_PUBLIC_ACCESS_KEY || "";
 const TEXT_EXT = /\.(txt|md|csv|json|js|jsx|ts|tsx|py|html|css|xml|yml|yaml|log|java|c|cpp|cs|go|rs|sql|sh)$/i;
 const MAX_TEXT_CHARS = 200000;
 const MAX_PDF_BYTES = 2.5 * 1024 * 1024;
@@ -364,24 +365,31 @@ export default function App() {
         : [...current, { id, role: "assistant", content: "", ...patch }]
     );
 
+  function continueReply() {
+    if (busy) return;
+    const draft = input;
+    sendMessage("continue");
+    setInput(draft);
+  }
+
   function stopGenerating() {
     stoppedRef.current = true;
     Speech.stop();
     if (abortRef.current) abortRef.current.abort();
   }
 
-  async function sendMessage() {
-    const attached = files;
+  async function sendMessage(override) {
+    const attached = typeof override === "string" ? [] : files;
     const fileContext = Object.values(
       messages.flatMap(m => m.files || []).reduce((acc, f) => ({ ...acc, [f.name]: f }), {})
     ).filter(f => !attached.some(a => a.name === f.name)).slice(-3);
-    const typed = input.trim();
+    const typed = (typeof override === "string" ? override : input).trim();
       const text = typed || (files.length ? "Please read the attached file(s) and summarize them." : "");
     if (!text || busy) return;
     const next = [...messages, { id: newId(), role: "user", content: text, auto: !typed, fileNames: attached.map(f => f.name) }];
     setMessages(next);
     setInput("");
-    setFiles([]);
+    if (typeof override !== "string") setFiles([]);
       setFileError("");
       setBusy(true);
     try {
@@ -393,7 +401,7 @@ export default function App() {
       const response = await fetch(`${API_URL}/api/chat`, {
         signal: controller.signal,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(ACCESS_KEY ? { "x-access-key": ACCESS_KEY } : {}) },
         body: JSON.stringify({
           message: text,
           stream: canStream,
@@ -407,9 +415,15 @@ export default function App() {
       });
       clearTimeout(timer);
       if (!response.ok) {
-        throw new Error(response.status === 504
-          ? "the server ran out of time reading the file, please try again"
-          : `Server returned ${response.status}`);
+        let serverMsg = "";
+        try { serverMsg = (await response.json()).error || ""; } catch (e) {}
+        const err = new Error(
+          response.status === 504
+            ? "the server ran out of time reading the file, please try again"
+            : (serverMsg || `Server returned ${response.status}`)
+        );
+        if (response.status === 429 || response.status === 401) err.friendly = true;
+        throw err;
       }
       const replyId = newId();
       let data;
@@ -425,6 +439,7 @@ export default function App() {
         content: reply,
         status: "",
         streaming: false,
+        truncated: !!data.truncated,
         sources: Array.isArray(data.sources) ? data.sources : [],
         files: Array.isArray(data.files) ? data.files : []
       });
@@ -458,7 +473,7 @@ export default function App() {
         role: "assistant",
           content: error.name === "AbortError"
           ? "The AI took too long to answer. Please try again."
-          : `I couldn't reach my AI server. Check your internet connection and backend URL. (${error.message})`
+          : error.friendly ? error.message : `I couldn't reach my AI server. Check your internet connection and backend URL. (${error.message})`
       }]);
     } finally {
       setBusy(false);
@@ -563,6 +578,9 @@ export default function App() {
           </View>
         )}
         <View style={styles.actionRow}>
+          {!mine && item.truncated && !busy && item.id === messages[messages.length - 1].id && (
+            <IconButton icon={SendHorizontal} label="Continue" onPress={continueReply} />
+          )}
           {!mine && item.id !== "welcome" && (
             <IconButton
               icon={speakingId === item.id ? Square : Volume2}
@@ -621,7 +639,7 @@ export default function App() {
         data={messages}
         keyExtractor={item => item.id}
         renderItem={renderMessage}
-        extraData={`${speakingId}-${copiedId}`}
+        extraData={`${speakingId}-${copiedId}-${busy}`}
         onContentSizeChange={() => listRef.current && listRef.current.scrollToEnd({ animated: true })}
         ListHeaderComponent={
           messages.length === 1

@@ -6,7 +6,8 @@ const pdfParse = require("pdf-parse/lib/pdf-parse.js");
 const { PDFDocument, PDFName, PDFRawStream, PDFArray } = require("pdf-lib");
 
 const app = express();
-app.use(cors());
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
+app.use(cors(ALLOWED_ORIGINS.length ? { origin: ALLOWED_ORIGINS } : {}));
 app.use(express.json({ limit: "4mb" }));
 
 const client = new OpenAI({
@@ -315,6 +316,10 @@ async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "a
         throw new Error(`Empty reply (finish: ${c0?.finish_reason}, reasoning: ${c0?.message?.reasoning ? "yes" : "no"}, model: ${completion.model})`);
       }
       console.log(`Answered by ${completion.model} in ${Date.now() - started} ms`);
+      if (phase === "answer") {
+        const st = requestClock.getStore();
+        if (st) st.finish = completion.choices?.[0]?.finish_reason || "";
+      }
       return completion;
     } catch (err) {
       ctl.abort();
@@ -366,6 +371,11 @@ async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
       for await (const chunk of stream) {
         const d = chunk.choices?.[0]?.delta?.content;
         if (d) { got += d; onDelta(d); }
+        const fr = chunk.choices?.[0]?.finish_reason;
+        if (fr) {
+          const st = requestClock.getStore();
+          if (st) st.finish = fr;
+        }
         arm(15000);
       }
       clearTimeout(timer);
@@ -399,11 +409,56 @@ async function streamAnswer(messages, send) {
   return full;
 }
 
+const crypto = require("crypto");
+const RATE_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN || 12);
+const RATE_PER_DAY = Number(process.env.RATE_LIMIT_PER_DAY || 200);
+const ACCESS_KEY = process.env.ACCESS_KEY || "";
+const hits = new Map();
+
+function clientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return fwd || req.headers["x-real-ip"] || (req.socket && req.socket.remoteAddress) || "unknown";
+}
+
+function keyOk(given) {
+  const a = Buffer.from(String(given || ""));
+  const b = Buffer.from(ACCESS_KEY);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function guard(req, res, next) {
+  if (ACCESS_KEY && !keyOk(req.headers["x-access-key"])) {
+    return res.status(401).json({ error: "This app is not authorized to use the server." });
+  }
+  const ip = clientIp(req);
+  const now = Date.now();
+  let h = hits.get(ip);
+  if (!h) {
+    h = { minStart: now, minCount: 0, dayStart: now, dayCount: 0 };
+    hits.set(ip, h);
+  }
+  if (now - h.minStart > 60000) { h.minStart = now; h.minCount = 0; }
+  if (now - h.dayStart > 86400000) { h.dayStart = now; h.dayCount = 0; }
+  if (h.minCount >= RATE_PER_MIN) {
+    res.setHeader("Retry-After", String(Math.ceil((60000 - (now - h.minStart)) / 1000)));
+    return res.status(429).json({ error: "You are sending messages too quickly. Please wait a moment and try again." });
+  }
+  if (h.dayCount >= RATE_PER_DAY) {
+    return res.status(429).json({ error: "Daily message limit reached. Please come back tomorrow." });
+  }
+  h.minCount++;
+  h.dayCount++;
+  if (hits.size > 5000) {
+    for (const [k, v] of hits) if (now - v.dayStart > 86400000) hits.delete(k);
+  }
+  next();
+}
+
 app.get(["/", "/api/health"], (_req, res) =>
   res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v6" })
 );
 
-app.post(["/chat", "/api/chat"], async (req, res) => {
+app.post(["/chat", "/api/chat"], guard, async (req, res) => {
   try {
     requestClock.enterWith({ start: Date.now() });
     const { message, history = [], attachments = [], fileContext = [], stream: wantStream = false } = req.body || {};
@@ -497,7 +552,8 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       sourceLinks.push({ host, url: s.url, title: String(s.title || host).slice(0, 120) });
       if (sourceLinks.length >= 5) break;
     }
-    const payload = { reply: reply || "I couldn't create a reply. Please try again.", sources: sourceLinks, files: newFiles };
+    const truncated = !!reply && (requestClock.getStore() || {}).finish === "length";
+    const payload = { reply: reply || "I couldn't create a reply. Please try again.", sources: sourceLinks, files: newFiles, truncated };
     if (wantStream) {
       send({ t: "done", ...payload });
       res.end();
