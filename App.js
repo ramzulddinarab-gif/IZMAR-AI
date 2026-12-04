@@ -63,17 +63,24 @@ function loadPdfJs() {
   });
 }
 
+function textLooksReadable(text) {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (tokens.length < 30) return true;
+  const clean = tokens.filter(t => /^[A-Za-z]{3,}[.,;:!?)]?$/.test(t)).length;
+  return clean / tokens.length >= 0.5;
+}
+
 // Returns null if the PDF has real text (server parses it), otherwise page images
 async function pdfToImages(blob, name, maxPages = 2) {
   const pdfjs = await loadPdfJs();
   const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
   const pages = Math.min(doc.numPages, maxPages);
-  let textLen = 0;
+  let pageText = "";
   for (let p = 1; p <= pages; p++) {
     const tc = await (await doc.getPage(p)).getTextContent();
-    textLen += tc.items.map(i => i.str).join("").length;
+    pageText += tc.items.map(i => i.str).join(" ") + " ";
   }
-  if (textLen > 80) return null;
+  if (pageText.trim().length > 80 && textLooksReadable(pageText)) return null;
   const out = [];
   for (let p = 1; p <= pages; p++) {
     const page = await doc.getPage(p);
