@@ -20,8 +20,8 @@ const SYSTEM_PROMPT = `You are ZENTRIX AI, created by Ramzi, an intelligent, con
 const PRIMARY_MODEL = process.env.OPENROUTER_MODEL || "nvidia/nemotron-3-ultra-550b-a55b:free";
 const FALLBACK_MODEL = process.env.OPENROUTER_FALLBACK_MODEL || "openrouter/free";
 const VISION_MODELS = [
-  process.env.OPENROUTER_VISION_MODEL || "nvidia/nemotron-3.5-super-vl:free",
-  "google/gemma-4-31b-it:free",
+  process.env.OPENROUTER_VISION_MODEL || "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
   "openrouter/free"
 ];
 
@@ -112,7 +112,7 @@ function selfCheck(text) {
 async function verifyRead(img, first, started) {
   if (process.env.VERIFY_READS === "off") return first;
   if (!/\d/.test(first)) return first;
-  if (Date.now() - started > 35000) return first;
+  if (msUsed() > 18000) return first;
   try {
     const completion = await askWithFallback([{
       role: "user",
@@ -120,7 +120,7 @@ async function verifyRead(img, first, started) {
         { type: "text", text: `Below is a transcription of the attached image. Check it line by line against the image and fix every wrong letter, grade, number, name or date so it matches the image exactly. Keep dates and numbers exactly as printed and never convert their format. Do not add anything that is not in the image and do not use outside knowledge. Keep each table row on one line with its label. Mark anything you cannot read as [unreadable]. Output only the corrected transcription in plain text lines, with no commentary.\n\nTRANSCRIPTION:\n${first}` },
         img
       ]
-    }], VISION_MODELS, 4000);
+    }], VISION_MODELS, 4000, "vision");
     const fixed = (completion.choices?.[0]?.message?.content || "").trim();
     return fixed.length >= first.length * 0.6 ? fixed : first;
   } catch (err) {
@@ -135,7 +135,8 @@ async function describeImage(mime, data) {
   const completion = await askWithFallback(
     [{ role: "user", content: [{ type: "text", text: READ_PROMPT }, img] }],
     VISION_MODELS,
-    4000
+    4000,
+    "vision"
   );
   const first = (completion.choices?.[0]?.message?.content || "").trim();
   return verifyRead(img, first, started);
@@ -267,16 +268,32 @@ function stripToolCalls(text) {
     .trim();
 }
 
-async function askWithFallback(messages, modelList, maxTokens = 1500) {
+const { AsyncLocalStorage } = require("async_hooks");
+const requestClock = new AsyncLocalStorage();
+const REQUEST_BUDGET_MS = 55000;
+const VISION_BUDGET_MS = 38000;
+const msUsed = () => {
+  const s = requestClock.getStore();
+  return s ? Date.now() - s.start : 0;
+};
+
+async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "answer") {
   const models = modelList || (PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL]);
+  const limit = phase === "vision" ? VISION_BUDGET_MS : REQUEST_BUDGET_MS;
   let lastError;
   for (const model of models) {
+    const left = limit - msUsed();
+    if (left < 6000) {
+      console.error(`Out of time before trying ${model} (${phase})`);
+      lastError = lastError || new Error("Out of time");
+      break;
+    }
     const started = Date.now();
     try {
       console.log(`Trying ${model}...`);
       const completion = await client.chat.completions.create(
         { model, messages, max_tokens: maxTokens },
-        { timeout: 25000, maxRetries: 0 }
+        { timeout: Math.min(25000, left - 2000), maxRetries: 0 }
       );
       const text = completion.choices?.[0]?.message?.content;
       if (!text || !text.trim()) {
@@ -299,6 +316,7 @@ app.get(["/", "/api/health"], (_req, res) =>
 
 app.post(["/chat", "/api/chat"], async (req, res) => {
   try {
+    requestClock.enterWith({ start: Date.now() });
     const { message, history = [], attachments = [], fileContext = [] } = req.body || {};
     if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({ error: "A message is required." });

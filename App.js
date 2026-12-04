@@ -353,7 +353,11 @@ export default function App() {
         })
       });
       clearTimeout(timer);
-      if (!response.ok) throw new Error(`Server returned ${response.status}`);
+      if (!response.ok) {
+        throw new Error(response.status === 504
+          ? "the server ran out of time reading the file, please try again"
+          : `Server returned ${response.status}`);
+      }
       const data = await response.json();
       const reply = data.reply || "I couldn't generate a response. Please try again.";
       const replyId = newId();
@@ -598,7 +602,7 @@ export default function App() {
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder="Ask ZENTRIX AI anything... (you can paste images)"
+            placeholder="Ask ZENTRIX AI anything... (you can paste attachments)"
             placeholderTextColor="#7893AB"
             multiline
             numberOfLines={1}
