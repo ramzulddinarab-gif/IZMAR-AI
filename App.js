@@ -251,7 +251,7 @@ export default function App() {
           added.push({ name, kind: "text", content });
         }
       }
-      setFiles(prev => [...prev, ...added].slice(0, MAX_FILES));
+      setFiles(prev => [...prev, ...added].slice(0, MAX_FILES)); 
       setFileError(problems.join(" | "));
     } catch (e) {
       setFileError("Could not read that file.");
