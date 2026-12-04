@@ -83,7 +83,7 @@ async function describeImage(mime, data) {
       { type: "text", text: "Transcribe every piece of text in this image exactly as written, keeping names, numbers, grades and tables accurate. Then add a short description of anything that is not text. Do not guess unreadable parts; mark them [unreadable]. Use plain text lines only, with no tables, pipes or markdown." },
       { type: "image_url", image_url: { url: `data:${mime};base64,${data}` } }
     ]
-  }], VISION_MODELS);
+  }], VISION_MODELS, 4000);
   return (completion.choices?.[0]?.message?.content || "").trim();
 }
 
@@ -209,7 +209,7 @@ function stripToolCalls(text) {
     .trim();
 }
 
-async function askWithFallback(messages, modelList) {
+async function askWithFallback(messages, modelList, maxTokens = 1500) {
   const models = modelList || (PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL]);
   let lastError;
   for (const model of models) {
@@ -217,11 +217,14 @@ async function askWithFallback(messages, modelList) {
     try {
       console.log(`Trying ${model}...`);
       const completion = await client.chat.completions.create(
-        { model, messages, max_tokens: 1500 },
+        { model, messages, max_tokens: maxTokens },
         { timeout: 25000, maxRetries: 0 }
       );
       const text = completion.choices?.[0]?.message?.content;
-      if (!text || !text.trim()) throw new Error("Empty reply");
+      if (!text || !text.trim()) {
+        const c0 = completion.choices?.[0];
+        throw new Error(`Empty reply (finish: ${c0?.finish_reason}, reasoning: ${c0?.message?.reasoning ? "yes" : "no"}, model: ${completion.model})`);
+      }
       console.log(`Answered by ${completion.model} in ${Date.now() - started} ms`);
       return completion;
     } catch (err) {
