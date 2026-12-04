@@ -325,16 +325,87 @@ async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "a
   throw lastError;
 }
 
+async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
+  const models = PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL];
+  let lastError;
+  for (const model of models) {
+    const left = REQUEST_BUDGET_MS - msUsed();
+    if (left < 6000) {
+      console.error(`Out of time before streaming ${model}`);
+      lastError = lastError || new Error("Out of time");
+      break;
+    }
+    const ctl = new AbortController();
+    let timer;
+    const arm = ms => {
+      clearTimeout(timer);
+      timer = setTimeout(() => ctl.abort(), Math.max(1000, Math.min(ms, REQUEST_BUDGET_MS - msUsed())));
+    };
+    let got = "";
+    const started = Date.now();
+    try {
+      console.log(`Streaming ${model}...`);
+      arm(20000);
+      const stream = await client.chat.completions.create(
+        { model, messages, max_tokens: maxTokens, stream: true },
+        { signal: ctl.signal, maxRetries: 0 }
+      );
+      for await (const chunk of stream) {
+        const d = chunk.choices?.[0]?.delta?.content;
+        if (d) { got += d; onDelta(d); }
+        arm(15000);
+      }
+      clearTimeout(timer);
+      if (!got.trim()) throw new Error("Empty reply");
+      console.log(`Streamed by ${model} in ${Date.now() - started} ms`);
+      return got;
+    } catch (err) {
+      clearTimeout(timer);
+      console.error(`${model} stream failed:`, err.status, err.message);
+      if (got.trim()) return got;
+      lastError = err;
+    }
+  }
+  throw lastError || new Error("No model answered");
+}
+
+// Holds back the first few words so a tool-call reply is never shown to the user
+async function streamAnswer(messages, send) {
+  let held = "";
+  let releasing = false;
+  const full = await streamWithFallback(messages, d => {
+    if (releasing) { send({ t: "delta", v: d }); return; }
+    held += d;
+    if (held.length >= 80) {
+      if (TOOL_MARKERS.test(held)) return;
+      releasing = true;
+      send({ t: "delta", v: held });
+    }
+  });
+  if (!releasing && !TOOL_MARKERS.test(full)) send({ t: "delta", v: full });
+  return full;
+}
+
 app.get(["/", "/api/health"], (_req, res) =>
-  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v4" })
+  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v5" })
 );
 
 app.post(["/chat", "/api/chat"], async (req, res) => {
   try {
     requestClock.enterWith({ start: Date.now() });
-    const { message, history = [], attachments = [], fileContext = [] } = req.body || {};
+    const { message, history = [], attachments = [], fileContext = [], stream: wantStream = false } = req.body || {};
     if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({ error: "A message is required." });
+    }
+        const send = obj => {
+      if (wantStream && !res.writableEnded) res.write(JSON.stringify(obj) + "\n");
+    };
+    if (wantStream) {
+      res.status(200);
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      if (res.flushHeaders) res.flushHeaders();
     }
     const safeHistory = Array.isArray(history)
       ? history.slice(-12).filter(m =>
@@ -355,12 +426,14 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       .filter(f => f && typeof f.name === "string" && typeof f.text === "string")
       .slice(-3)
       .map(f => ({ name: f.name, kind: "text", content: f.text, ctx: true }));
+    if (Array.isArray(attachments) && attachments.length) send({ t: "status", v: "Reading your file..." });
     const fileText = await readAttachments(
       [...ctxFiles, ...(Array.isArray(attachments) ? attachments.slice(0, 3) : [])],
       newFiles
     );
     if (fileText) messages[messages.length - 1].content += "\n\n" + fileText;
     if ((!fileText || NEWSY.test(message)) && shouldSearch(message)) {
+      send({ t: "status", v: "Searching the web..." });
       const prevUsers = safeHistory
         .filter(m => m.role === "user" && !SKIP_SEARCH.test(m.content))
         .slice(-2)
@@ -370,9 +443,16 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       const results = await webSearch(query, NEWSY.test(message) ? "news" : "general", sources);
       if (results) messages[messages.length - 1].content += "\n\n" + results;
     }
-    let completion = await askWithFallback(messages);
-    let reply = completion.choices?.[0]?.message?.content || "";
+    let completion = null;
+    let reply = "";
+    if (wantStream) {
+      reply = await streamAnswer(messages, send);
+    } else {
+      completion = await askWithFallback(messages);
+      reply = completion.choices?.[0]?.message?.content || "";
+    }
     if (TOOL_MARKERS.test(reply)) {
+      send({ t: "status", v: "Searching the web..." });
       const queries = extractQueries(reply);
       const blocks = [];
       for (const q of queries) {
@@ -404,10 +484,23 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       sourceLinks.push({ host, url: s.url, title: String(s.title || host).slice(0, 120) });
       if (sourceLinks.length >= 5) break;
     }
-    res.json({ reply: reply || "I couldn't create a reply. Please try again.", sources: sourceLinks, files: newFiles });
+    const payload = { reply: reply || "I couldn't create a reply. Please try again.", sources: sourceLinks, files: newFiles };
+    if (wantStream) {
+      send({ t: "done", ...payload });
+      res.end();
+    } else {
+      res.json(payload);
+    }
   } catch (err) {
     console.error("ZENTRIX AI request failed:", err.status, err.message);
-    res.status(500).json({ error: "ZENTRIX AI is temporarily unavailable." });
+    if (res.headersSent) {
+      if (!res.writableEnded) {
+        res.write(JSON.stringify({ t: "error", v: "ZENTRIX AI is temporarily unavailable." }) + "\n");
+        res.end();
+      }
+    } else {
+      res.status(500).json({ error: "ZENTRIX AI is temporarily unavailable." });
+    }
   }
 });
 
