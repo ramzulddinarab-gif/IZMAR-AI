@@ -25,7 +25,7 @@ const VISION_MODELS = [
   "openrouter/free"
 ];
 
-const SKIP_SEARCH = /^\s*(hi|hey|hello|hola|yo|thanks|thank you|thx|ok|okay|cool|bye|how are you|good (morning|evening|night))\b[\s\S]{0,20}$|^\s*(write|translate|rewrite|proofread|fix|debug|calculate|solve|code)\b/i;
+const SKIP_SEARCH = /^\s*(hi|hey|hello|hola|yo|thanks|thank you|thx|ok|okay|cool|bye|how are you|good (morning|evening|night))\b[\s\S]{0,20}$|^\s*(write|translate|rewrite|proofread|fix|debug|calculate|solve|code|compose|draft|brainstorm|imagine|paraphrase)\b/i;
 
 const NEWSY = /\b(news|latest|today|tonight|yesterday|breaking|current|currently|now|recent|recently|this (week|month|year)|fired|resign(ed|s|ation)?|steps? down|stepped down|ceo|president|prime minister|announce(d|ment)?|release(d|s)?|launch(ed)?|score|won|wins|stock|price|election|died|dead|arrested|banned?)\b/i;
 
@@ -325,6 +325,15 @@ async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "a
   throw lastError;
 }
 
+const BARE_FOLLOWUP = /^\s*(please\s+)?(continue|go on|keep going|carry on|more|tell me more|elaborate|next|and|then)\s*[.!?]*\s*$/i;
+
+// True for a bare "continue" or "go on" whose last real message did not need a web search
+function isIdleFollowUp(message, history) {
+  if (!BARE_FOLLOWUP.test(message)) return false;
+  const real = [...history].reverse().find(m => m.role === "user" && !BARE_FOLLOWUP.test(m.content));
+  return !real || SKIP_SEARCH.test(real.content);
+}
+
 async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
   const models = PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL];
   let lastError;
@@ -387,7 +396,7 @@ async function streamAnswer(messages, send) {
 }
 
 app.get(["/", "/api/health"], (_req, res) =>
-  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v5" })
+  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v6" })
 );
 
 app.post(["/chat", "/api/chat"], async (req, res) => {
@@ -432,7 +441,7 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       newFiles
     );
     if (fileText) messages[messages.length - 1].content += "\n\n" + fileText;
-    if ((!fileText || NEWSY.test(message)) && shouldSearch(message)) {
+    if ((!fileText || NEWSY.test(message)) && !isIdleFollowUp(message, safeHistory) && shouldSearch(message)) {
       send({ t: "status", v: "Searching the web..." });
       const prevUsers = safeHistory
         .filter(m => m.role === "user" && !SKIP_SEARCH.test(m.content))
