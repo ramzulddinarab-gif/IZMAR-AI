@@ -100,6 +100,33 @@ async function pdfToImages(blob, name, maxPages = 2) {
   return out;
 }
 
+async function blobToAttachments(blob, name, mime) {
+  const isPdf = /\.pdf$/i.test(name) || mime === "application/pdf";
+  const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(name);
+  const isText = TEXT_EXT.test(name) || mime.startsWith("text/") || mime === "application/json";
+  if (isImage) {
+    const small = await shrinkImage(blob);
+    if (small.size > MAX_IMAGE_BYTES) return { problem: `${name}: over 2.5 MB, use a smaller image` };
+    const okMime = /^image\/(png|jpe?g|webp)$/i;
+    const imgMime = okMime.test(small.type) ? small.type : (okMime.test(mime) ? mime : "");
+    if (!imgMime) return { problem: `${name}: unsupported image type (use png, jpg or webp)` };
+    return { items: [{ name, kind: "image", mime: imgMime, data: await blobToBase64(small) }] };
+  }
+  if (isPdf) {
+    if (blob.size > MAX_PDF_BYTES) return { problem: `${name}: over 2.5 MB` };
+    let scanned = null;
+    try { scanned = await pdfToImages(blob, name); } catch (e) { scanned = null; }
+    if (scanned && scanned.length) return { items: scanned };
+    return { items: [{ name, kind: "pdf", data: await blobToBase64(blob) }] };
+  }
+  if (isText) {
+    const content = await blob.text();
+    if (content.length > MAX_TEXT_CHARS) return { problem: `${name}: too large` };
+    return { items: [{ name, kind: "text", content }] };
+  }
+  return { problem: `${name}: unsupported file type (use text, PDF or images)` };
+}
+
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
 const cleanText = t => String(t)
@@ -184,6 +211,35 @@ export default function App() {
       .then(voices => setAvailableVoices(voices || []))
       .catch(() => setAvailableVoices([]));
   }, []);
+
+    // paste images or files into the chat (web only)
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const onPaste = async e => {
+      const list = Array.from((e.clipboardData && e.clipboardData.files) || []);
+      if (!list.length) return;
+      e.preventDefault();
+      if (busy) return;
+      const added = [];
+      const problems = [];
+      for (const file of list) {
+        const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+        const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+        const name = !file.name || /^image\.\w+$/i.test(file.name) ? `pasted-image-${stamp}.${ext}` : file.name;
+        try {
+          const res = await blobToAttachments(file, name, file.type || "");
+          if (res.items) added.push(...res.items);
+          if (res.problem) problems.push(res.problem);
+        } catch (err) {
+          problems.push(`${name}: could not read it`);
+        }
+      }
+      setFiles(prev => [...prev, ...added].slice(0, MAX_FILES));
+      setFileError(problems.join(" | "));
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [busy]);
 
   // load saved chats once
   useEffect(() => {
@@ -542,7 +598,7 @@ export default function App() {
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder="Ask ZENTRIX AI anything..."
+            placeholder="Ask ZENTRIX AI anything... (you can paste images)"
             placeholderTextColor="#7893AB"
             multiline
             numberOfLines={1}
