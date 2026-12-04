@@ -127,6 +127,40 @@ async function blobToAttachments(blob, name, mime) {
   return { problem: `${name}: unsupported file type (use text, PDF or images)` };
 }
 
+async function readReplyStream(response, onUpdate) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  let status = "";
+  let final = null;
+  let last = 0;
+  const push = force => {
+    const now = Date.now();
+    if (force || now - last > 90) { last = now; onUpdate(text, status); }
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (!line) continue;
+      let evt;
+      try { evt = JSON.parse(line); } catch (e) { continue; }
+      if (evt.t === "delta") { text += evt.v; status = ""; push(false); }
+      else if (evt.t === "status") { status = evt.v; push(true); }
+      else if (evt.t === "done") { final = evt; }
+      else if (evt.t === "error") { throw new Error(evt.v || "stream error"); }
+    }
+  }
+  if (final) return final;
+  if (text) return { reply: text };
+  throw new Error("the server closed the connection before replying");
+}
+
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
 const cleanText = t => String(t)
@@ -190,6 +224,8 @@ export default function App() {
   const [files, setFiles] = useState([]);
   const [fileError, setFileError] = useState("");
     const listRef = useRef(null);
+      const abortRef = useRef(null);
+      const stoppedRef = useRef(false);
 
     useEffect(() => {
       if (Platform.OS !== "web") return;
@@ -321,6 +357,19 @@ export default function App() {
     }
   }
 
+  const upsertReply = (id, patch) =>
+    setMessages(current =>
+      current.some(m => m.id === id)
+        ? current.map(m => (m.id === id ? { ...m, ...patch } : m))
+        : [...current, { id, role: "assistant", content: "", ...patch }]
+    );
+
+  function stopGenerating() {
+    stoppedRef.current = true;
+    Speech.stop();
+    if (abortRef.current) abortRef.current.abort();
+  }
+
   async function sendMessage() {
     const attached = files;
     const fileContext = Object.values(
@@ -336,7 +385,10 @@ export default function App() {
       setFileError("");
       setBusy(true);
     try {
+      const canStream = Platform.OS === "web" && typeof ReadableStream !== "undefined";
       const controller = new AbortController();
+      abortRef.current = controller;
+      stoppedRef.current = false;
       const timer = setTimeout(() => controller.abort(), 90000);
       const response = await fetch(`${API_URL}/api/chat`, {
         signal: controller.signal,
@@ -344,6 +396,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
+          stream: canStream,
           attachments: attached,
           fileContext,
           history: next
@@ -358,16 +411,23 @@ export default function App() {
           ? "the server ran out of time reading the file, please try again"
           : `Server returned ${response.status}`);
       }
-      const data = await response.json();
-      const reply = data.reply || "I couldn't generate a response. Please try again.";
       const replyId = newId();
-      setMessages(current => [...current, {
-        id: replyId,
-        role: "assistant",
+      let data;
+      if (canStream && response.body && response.body.getReader) {
+        data = await readReplyStream(response, (text, status) =>
+          upsertReply(replyId, { content: text, status, streaming: true })
+        );
+      } else {
+        data = await response.json();
+      }
+      const reply = data.reply || "I couldn't generate a response. Please try again.";
+      upsertReply(replyId, {
         content: reply,
+        status: "",
+        streaming: false,
         sources: Array.isArray(data.sources) ? data.sources : [],
         files: Array.isArray(data.files) ? data.files : []
-      }]);
+      });
       if (speakReplies) {
         const preferred = availableVoices.find(v => {
           const label = `${v.name || ""} ${v.identifier || ""}`.toLowerCase();
@@ -391,6 +451,8 @@ export default function App() {
         });
       }
     } catch (error) {
+      setMessages(current => current.map(m => (m.streaming ? { ...m, streaming: false, status: "" } : m)));
+      if (stoppedRef.current) return;
       setMessages(current => [...current, {
         id: newId(),
         role: "assistant",
@@ -483,7 +545,10 @@ export default function App() {
     return (
       <View style={[styles.bubble, mine ? styles.userBubble : styles.aiBubble]}>
         <Text style={styles.role}>{mine ? "YOU" : "ZENTRIX AI"}</Text>
-                {!item.auto && <RichText text={cleanText(item.content)} />}
+                {item.status ? <Text style={styles.statusNote}>{item.status}</Text> : null}
+                {!item.auto && (!!item.content || !item.streaming) && (
+                  <RichText text={cleanText(item.content) + (item.streaming ? " ▍" : "")} />
+                )}
                 {item.fileNames && item.fileNames.length > 0 && (
                   <Text style={styles.fileNote}>{"📎 " + item.fileNames.join(", ")}</Text>
                 )}
@@ -566,7 +631,7 @@ export default function App() {
       />
 
       <View style={styles.inner}>
-        {busy && <View style={styles.loading}><ActivityIndicator color="#32B8FF"/><Text style={styles.loadingText}>ZENTRIX AI is thinking...</Text></View>}
+        {busy && !messages.some(m => m.streaming && m.content) && <View style={styles.loading}><ActivityIndicator color="#32B8FF"/><Text style={styles.loadingText}>ZENTRIX AI is thinking...</Text></View>}
 
         <View style={styles.controls}>
           <TouchableOpacity style={[styles.voiceButton, speakReplies && styles.voiceActive]} onPress={toggleVoice}>
@@ -609,9 +674,15 @@ export default function App() {
             maxLength={4000}
             onKeyPress={handleKeyPress}
           />
-          <TouchableOpacity style={styles.send} onPress={sendMessage} disabled={busy || (!input.trim() && !files.length)}>
-            <Text style={styles.sendText}>➤</Text>
-          </TouchableOpacity>
+          {busy ? (
+            <TouchableOpacity style={styles.send} onPress={stopGenerating}>
+              <Text style={styles.sendText}>■</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity style={styles.send} onPress={sendMessage} disabled={!input.trim() && !files.length}>
+              <Text style={styles.sendText}>➤</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     </View>
@@ -712,5 +783,6 @@ const styles = StyleSheet.create({
   fileChip: { flexDirection: "row", alignItems: "center", gap: 8, maxWidth: 260, borderColor: "#1D5A80", borderWidth: 1, borderRadius: 10, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: "#0B2540" },
   fileChipText: { color: "#7FD4FF", fontSize: 11, fontWeight: "600", flexShrink: 1 },
   fileError: { color: "#FF8A8A", fontSize: 11 },
-  fileNote: { color: "#7FD4FF", fontSize: 11, marginTop: 6 }
+  fileNote: { color: "#7FD4FF", fontSize: 11, marginTop: 6 },
+  statusNote: { color: "#7FD4FF", fontSize: 12, fontStyle: "italic", marginBottom: 4 }
 });
