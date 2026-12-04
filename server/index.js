@@ -63,6 +63,7 @@ async function extractPdfJpegs(buf, max = 2) {
 async function readScannedPdf(pdfBuf) {
   try {
     const jpegs = await extractPdfJpegs(pdfBuf, 2);
+    console.log(`Scanned PDF: found ${jpegs.length} embedded JPEG(s)`);
     const parts = [];
     for (const [i, jpg] of jpegs.entries()) {
       const t = await describeImage("image/jpeg", jpg.toString("base64"));
@@ -232,7 +233,7 @@ async function askWithFallback(messages, modelList) {
 }
 
 app.get(["/", "/api/health"], (_req, res) =>
-  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v3" })
+  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v4" })
 );
 
 app.post(["/chat", "/api/chat"], async (req, res) => {

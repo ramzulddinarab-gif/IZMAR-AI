@@ -46,6 +46,53 @@ function blobToBase64(blob) {
     reader.readAsDataURL(blob);
   });
 }
+
+function loadPdfJs() {
+  if (Platform.OS !== "web") return Promise.reject(new Error("web only"));
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+    s.onload = () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      resolve(window.pdfjsLib);
+    };
+    s.onerror = () => reject(new Error("pdf.js failed to load"));
+    document.head.appendChild(s);
+  });
+}
+
+// Returns null if the PDF has real text (server parses it), otherwise page images
+async function pdfToImages(blob, name, maxPages = 2) {
+  const pdfjs = await loadPdfJs();
+  const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
+  const pages = Math.min(doc.numPages, maxPages);
+  let textLen = 0;
+  for (let p = 1; p <= pages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent();
+    textLen += tc.items.map(i => i.str).join("").length;
+  }
+  if (textLen > 80) return null;
+  const out = [];
+  for (let p = 1; p <= pages; p++) {
+    const page = await doc.getPage(p);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: 1600 / Math.max(base.width, base.height) });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    let jpg = await new Promise(res => canvas.toBlob(res, "image/jpeg", 0.8));
+    if (jpg && jpg.size > MAX_IMAGE_BYTES) {
+      jpg = await new Promise(res => canvas.toBlob(res, "image/jpeg", 0.5));
+    }
+    if (!jpg) continue;
+    out.push({ name: `${name} (page ${p})`, kind: "image", mime: "image/jpeg", data: await blobToBase64(jpg) });
+  }
+  return out;
+}
+
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
 const cleanText = t => String(t)
@@ -194,7 +241,10 @@ export default function App() {
         if (isPdf) {
           const blob = await (await fetch(asset.uri)).blob();
           if (blob.size > MAX_PDF_BYTES) { problems.push(`${name}: over 2.5 MB`); continue; }
-          added.push({ name, kind: "pdf", data: await blobToBase64(blob) });
+          let scanned = null;
+          try { scanned = await pdfToImages(blob, name); } catch (e) { scanned = null; }
+          if (scanned && scanned.length) added.push(...scanned);
+          else added.push({ name, kind: "pdf", data: await blobToBase64(blob) });
         } else {
           const content = await (await fetch(asset.uri)).text();
           if (content.length > MAX_TEXT_CHARS) { problems.push(`${name}: too large`); continue; }
