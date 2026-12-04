@@ -325,13 +325,17 @@ async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "a
   throw lastError;
 }
 
-const BARE_FOLLOWUP = /^\s*(please\s+)?(continue|go on|keep going|carry on|more|tell me more|elaborate|next|and|then)\s*[.!?]*\s*$/i;
+const FOLLOWUP_WORDS = /\b(continue|go on|keep going|carry on|proceed|next part|what happened next|and then|tell me more|elaborate|dig deeper|expand|more)\b/i;
+const NEEDS_SEARCH = /\b(who|what|when|where|which|how (much|many|old|long|far)|search|look ?up|find out|google|latest|news|price|weather|score|schedule|release|version|review|compare|current|currently|today|tonight|yesterday|now|recent|recently|this (week|month|year))\b/i;
 
-// True for a bare "continue" or "go on" whose last real message did not need a web search
-function isIdleFollowUp(message, history) {
-  if (!BARE_FOLLOWUP.test(message)) return false;
-  const real = [...history].reverse().find(m => m.role === "user" && !BARE_FOLLOWUP.test(m.content));
-  return !real || SKIP_SEARCH.test(real.content);
+// True when the message does not need a web search
+function skipWebSearch(message, history) {
+  if (NEWSY.test(message)) return false;
+  if (message.trim().split(/\s+/).length <= 12 && FOLLOWUP_WORDS.test(message)) {
+    const real = [...history].reverse().find(m => m.role === "user" && !FOLLOWUP_WORDS.test(m.content));
+    return !real || SKIP_SEARCH.test(real.content) || !NEEDS_SEARCH.test(real.content);
+  }
+  return !NEEDS_SEARCH.test(message);
 }
 
 async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
@@ -441,7 +445,7 @@ app.post(["/chat", "/api/chat"], async (req, res) => {
       newFiles
     );
     if (fileText) messages[messages.length - 1].content += "\n\n" + fileText;
-    if ((!fileText || NEWSY.test(message)) && !isIdleFollowUp(message, safeHistory) && shouldSearch(message)) {
+    if ((!fileText || NEWSY.test(message)) && !skipWebSearch(message, safeHistory)&& shouldSearch(message)) {
       send({ t: "status", v: "Searching the web..." });
       const prevUsers = safeHistory
         .filter(m => m.role === "user" && !SKIP_SEARCH.test(m.content))
