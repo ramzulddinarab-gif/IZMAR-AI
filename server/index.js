@@ -277,6 +277,14 @@ const msUsed = () => {
   return s ? Date.now() - s.start : 0;
 };
 
+function withDeadline(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out after ${Math.round(ms / 1000)}s (${label})`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "answer") {
   const models = modelList || (PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL]);
   const limit = phase === "vision" ? VISION_BUDGET_MS : REQUEST_BUDGET_MS;
@@ -289,11 +297,17 @@ async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "a
       break;
     }
     const started = Date.now();
+    const ms = Math.min(25000, left - 2000);
+    const ctl = new AbortController();
     try {
       console.log(`Trying ${model}...`);
-      const completion = await client.chat.completions.create(
-        { model, messages, max_tokens: maxTokens },
-        { timeout: Math.min(25000, left - 2000), maxRetries: 0 }
+      const completion = await withDeadline(
+        client.chat.completions.create(
+          { model, messages, max_tokens: maxTokens, ...(phase === "vision" ? { reasoning: { effort: "low" } } : {}) },
+          { signal: ctl.signal, timeout: ms, maxRetries: 0 }
+        ),
+        ms,
+        model
       );
       const text = completion.choices?.[0]?.message?.content;
       if (!text || !text.trim()) {
@@ -303,6 +317,7 @@ async function askWithFallback(messages, modelList, maxTokens = 1500, phase = "a
       console.log(`Answered by ${completion.model} in ${Date.now() - started} ms`);
       return completion;
     } catch (err) {
+      ctl.abort();
       console.error(`${model} failed:`, err.status, err.message);
       lastError = err;
     }
