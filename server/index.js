@@ -343,7 +343,7 @@ function skipWebSearch(message, history) {
   return !NEEDS_SEARCH.test(message);
 }
 
-async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
+async function streamWithFallback(messages, onDelta, maxTokens = 2500) {
   const models = PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL];
   let lastError;
   for (const model of models) {
@@ -357,15 +357,16 @@ async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
     let timer;
     const arm = ms => {
       clearTimeout(timer);
-      timer = setTimeout(() => ctl.abort(), Math.max(1000, Math.min(ms, REQUEST_BUDGET_MS - msUsed())));
+      timer = setTimeout(() => { timedOut = true; ctl.abort(); }, Math.max(1000, Math.min(ms, REQUEST_BUDGET_MS - msUsed())));
     };
     let got = "";
+    let timedOut = false;
     const started = Date.now();
     try {
       console.log(`Streaming ${model}...`);
       arm(20000);
       const stream = await client.chat.completions.create(
-        { model, messages, max_tokens: maxTokens, stream: true },
+        { model, messages, max_tokens: maxTokens, stream: true, reasoning: { effort: "low" } },
         { signal: ctl.signal, maxRetries: 0 }
       );
       for await (const chunk of stream) {
@@ -385,7 +386,13 @@ async function streamWithFallback(messages, onDelta, maxTokens = 1500) {
     } catch (err) {
       clearTimeout(timer);
       console.error(`${model} stream failed:`, err.status, err.message);
-      if (got.trim()) return got;
+      if (got.trim()) {
+        if (timedOut) {
+          const st = requestClock.getStore();
+          if (st) st.finish = "timeout";
+        }
+        return got;
+      }
       lastError = err;
     }
   }
@@ -552,7 +559,10 @@ app.post(["/chat", "/api/chat"], guard, async (req, res) => {
       sourceLinks.push({ host, url: s.url, title: String(s.title || host).slice(0, 120) });
       if (sourceLinks.length >= 5) break;
     }
-    const truncated = !!reply && (requestClock.getStore() || {}).finish === "length";
+    const finish = (requestClock.getStore() || {}).finish || "";
+    const endsClean = /[.!?…"'”’)\]:;]\s*$/.test(reply.trim());
+    const truncated = !!reply && (finish === "length" || finish === "timeout" || (reply.length > 800 && !endsClean));
+    console.log(`Reply finished: ${finish || "unknown"}, ${reply.length} chars, truncated=${truncated}`);
     const payload = { reply: reply || "I couldn't create a reply. Please try again.", sources: sourceLinks, files: newFiles, truncated };
     if (wantStream) {
       send({ t: "done", ...payload });
