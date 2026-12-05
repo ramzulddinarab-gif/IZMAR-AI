@@ -462,7 +462,7 @@ function guard(req, res, next) {
 }
 
 app.get(["/", "/api/health"], (_req, res) =>
-  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v6" })
+  res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v9" })
 );
 
 app.post(["/chat", "/api/chat"], guard, async (req, res) => {

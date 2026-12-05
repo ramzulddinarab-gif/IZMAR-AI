@@ -162,6 +162,11 @@ async function readReplyStream(response, onUpdate) {
   throw new Error("the server closed the connection before replying");
 }
 
+const looksCut = t => {
+  const s = String(t || "").trim();
+  return s.length > 800 && !/[.!?…"'”’)\]:;]$/.test(s);
+};
+
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
 const cleanText = t => String(t)
@@ -578,7 +583,7 @@ export default function App() {
           </View>
         )}
         <View style={styles.actionRow}>
-          {!mine && item.truncated && !busy && item.id === messages[messages.length - 1].id && (
+          {!mine && (item.truncated || looksCut(item.content)) && !busy && item.id === messages[messages.length - 1].id && (
             <IconButton icon={SendHorizontal} label="Continue" onPress={continueReply} />
           )}
           {!mine && item.id !== "welcome" && (
