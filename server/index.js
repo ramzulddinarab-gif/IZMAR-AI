@@ -343,6 +343,17 @@ function skipWebSearch(message, history) {
   return !NEEDS_SEARCH.test(message);
 }
 
+const CONTINUE_ASK = /\b(continue|go on|keep going|carry on|proceed)\b/i;
+
+function continueText(message, history) {
+  const base = message.slice(0, 4000);
+  if (base.trim().split(/\s+/).length > 8 || !CONTINUE_ASK.test(base)) return base;
+  const last = [...history].reverse().find(m => m.role === "assistant");
+  if (!last) return base;
+  const tail = last.content.slice(-300);
+  return `${base}\n\n[Instruction: your previous reply was cut off. Continue it from exactly where it stopped. It ended with: "${tail}". Begin with the very next word. Do not repeat anything already written, do not restart, and do not add an introduction, apology or summary of what came before. Keep the same style, and finish the piece properly.]`;
+}
+
 async function streamWithFallback(messages, onDelta, maxTokens = 2500) {
   const models = PRIMARY_MODEL === FALLBACK_MODEL ? [PRIMARY_MODEL] : [PRIMARY_MODEL, FALLBACK_MODEL];
   let lastError;
@@ -486,14 +497,23 @@ app.post(["/chat", "/api/chat"], guard, async (req, res) => {
       ? history.slice(-12).filter(m =>
           m && ["user", "assistant"].includes(m.role) &&
           typeof m.content === "string"
-        ).map(m => ({ role: m.role, content: m.content.slice(0, 4000) }))
+        ).map(m => ({ role: m.role, content: m.content.slice(0, 60000) }))
       : [];
+    // keep the whole last reply so "continue" can resume exactly, and shorten older ones from the middle
+    const lastAssistantIdx = safeHistory.map(m => m.role).lastIndexOf("assistant");
+    safeHistory.forEach((m, i) => {
+      const max = i === lastAssistantIdx ? 24000 : 3000;
+      if (m.content.length > max) {
+        const head = Math.floor(max * 0.35);
+        m.content = m.content.slice(0, head) + "\n...[middle of this earlier message omitted]...\n" + m.content.slice(-(max - head));
+      }
+    });
       const messages = [
         { role: "system", content: SYSTEM_PROMPT + `
 
         Current date and time: ${new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })}. When asked about the date or time, trust this over your training data. You have no tools: never output tool calls, JSON, XML tags or search requests, because searches are done for you before you answer. If web search results appear below the user's message, they are newer than your training data. Use them for current facts, prefer the most recent articles, mention the source site names, and never say you lack internet access when results are provided. If the results disagree with each other, say so. Your training data ends before many recent events, so surprising news can be real: never call reports satire, fake or fabricated just because they sound unusual or you do not recognize them. Give the most weight to established news outlets and official company or government sources, give little weight to social media, forums, crypto blogs and sidebar headlines, and say clearly what is confirmed, what is only reported, and what you could not verify. Never use tables, HTML tags such as <br>, or markdown symbols. Write short plain paragraphs, and use a simple dash at the start of a line for lists. Start with a direct answer in one or two sentences. Check the dates on the articles: if a newer article shows a reversal or later development (for example someone resigned and was then reinstated), describe the current situation first and the earlier history second. Distinguish between the date an event happened and the date an article was published, and if the event date is unclear, say so instead of guessing. If you used web search results, end with the date of the newest source you used, and if the newest source is more than a few days old, say that newer developments may exist.` },
         ...safeHistory,
-        { role: "user", content: message.slice(0, 4000) }
+        { role: "user", content: continueText(message, safeHistory) }
         ];
     const sources = [];
     const newFiles = [];
