@@ -411,7 +411,7 @@ async function streamWithFallback(messages, onDelta, maxTokens = 2500) {
 }
 
 // Holds back the first few words so a tool-call reply is never shown to the user
-async function streamAnswer(messages, send) {
+async function streamAnswer(messages, send, maxTokens) {
   let held = "";
   let releasing = false;
   const full = await streamWithFallback(messages, d => {
@@ -422,7 +422,7 @@ async function streamAnswer(messages, send) {
       releasing = true;
       send({ t: "delta", v: held });
     }
-  });
+  }, maxTokens);
   if (!releasing && !TOOL_MARKERS.test(full)) send({ t: "delta", v: full });
   return full;
 }
@@ -482,6 +482,23 @@ function trimOverlap(prev, next) {
     if (tail.endsWith(next.slice(0, n))) return next.slice(n);
   }
   return next;
+}
+
+// "1000 word essay", "give me 1,500 words", "a 500-word story"
+function wordTarget(message) {
+  const m = String(message).match(/\b(\d{1,2},\d{3}|\d{2,5})\s*-?\s*words?\b/i);
+  if (!m) return 0;
+  const n = Number(m[1].replace(/,/g, ""));
+  if (n < 50 || n > 6000) return 0;
+  if (/\b(at least|minimum|more than|over)\s+(about\s+)?\d/i.test(message)) return 0;
+  return n;
+}
+
+function lengthNote(n) {
+  const lo = Math.round(n * 0.9);
+  const hi = Math.round(n * 1.05);
+  const parts = Math.max(3, Math.min(10, Math.round(n / 170)));
+  return `\n\n[Length requirement: the user asked for about ${n} words. Write between ${lo} and ${hi} words in total, counting every heading and list item. Plan ${parts} short sections of roughly ${Math.round(n / parts)} words each, keep each one tight, and stop as soon as you reach ${n}. Going over ${hi} words is a failure, so cut detail rather than exceed it. Do not mention this requirement or the word count in your reply.]`;
 }
 
 app.get(["/", "/api/health"], (_req, res) =>
@@ -567,12 +584,15 @@ app.post(["/chat", "/api/chat"], requireUser, guard, async (req, res) => {
       const results = await webSearch(query, NEWSY.test(message) ? "news" : "general", sources);
       if (results) messages[messages.length - 1].content += "\n\n" + results;
     }
+    const target = wordTarget(message);
+    if (target) messages[messages.length - 1].content += lengthNote(target);
+    const answerTokens = target ? Math.min(7000, Math.ceil(target * 2.2) + 600) : undefined;
     let completion = null;
     let reply = "";
     if (wantStream) {
-      reply = await streamAnswer(messages, send);
+      reply = await streamAnswer(messages, send, answerTokens);
     } else {
-      completion = await askWithFallback(messages);
+      completion = await askWithFallback(messages, undefined, answerTokens);
       reply = completion.choices?.[0]?.message?.content || "";
     }
     if (TOOL_MARKERS.test(reply)) {

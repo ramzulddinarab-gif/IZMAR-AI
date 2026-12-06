@@ -10,7 +10,7 @@ import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizont
 import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
-import AuthScreen from "./AuthScreen";
+import AuthScreen, { ResetPasswordScreen } from "./AuthScreen";
 import FeedbackScreen from "./FeedbackScreen";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
@@ -21,6 +21,11 @@ const API_URL =
     : "https://izmar-ai.vercel.app";
 const STORAGE_KEY = "zentrix_chats_v1";
 const SIDEBAR_KEY = "zentrix_sidebar_w";
+// chats from before accounts existed (last changed before this moment) are deleted for good
+const LEGACY_CUTOFF = 1796590800000; // 2026-12-07 00:00 East Africa Time
+const LINK_HASH = Platform.OS === "web" && typeof window !== "undefined" ? String(window.location.hash || "") : "";
+const RECOVERY_LINK = /type=recovery/.test(LINK_HASH);
+const LINK_EXPIRED = /error_code=otp_expired|error=access_denied/.test(LINK_HASH);
 const ACCESS_KEY = process.env.EXPO_PUBLIC_ACCESS_KEY || "";
 const TEXT_EXT = /\.(txt|md|csv|json|js|jsx|ts|tsx|py|html|css|xml|yml|yaml|log|java|c|cpp|cs|go|rs|sql|sh)$/i;
 const MAX_TEXT_CHARS = 200000;
@@ -401,6 +406,7 @@ function ChatApp({ user }) {
         const inputRef = useRef(null);
         const [commentFor, setCommentFor] = useState(null);
         const [showFeedback, setShowFeedback] = useState(false);
+        const [cloudError, setCloudError] = useState("");
         const speakRef = useRef(true);
         const stickRef = useRef(true);
         const [showDown, setShowDown] = useState(false);
@@ -487,23 +493,27 @@ function ChatApp({ user }) {
       .catch(() => {});
   }, []);
 
-  // load saved chats: local first, then merge with the cloud
+  // load saved chats: this account's copy on this device, then merge with the cloud
   useEffect(() => {
     let dead = false;
     (async () => {
+      // the shared pre-login chat list: destroy it so it can never be imported again
+      AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
       let local = [];
       try {
-        const raw = (await AsyncStorage.getItem(storageKey)) || (await AsyncStorage.getItem(STORAGE_KEY));
+        const raw = await AsyncStorage.getItem(storageKey);
         if (raw) local = JSON.parse(raw);
       } catch (e) {}
+      local = local.filter(c => Number(c.updatedAt) >= LEGACY_CUTOFF);
       if (dead) return;
       setChats(local);
       setLoaded(true);
       try {
+        await supabase.from("chats").delete().lt("updated_at", LEGACY_CUTOFF); // old chats, gone from the cloud too
         const { data, error } = await supabase.from("chats").select("*").order("updated_at", { ascending: false });
         if (error) throw error;
         if (dead) return;
-        const cloud = (data || []).map(rowToChat);
+        const cloud = (data || []).map(rowToChat).filter(c => c.updatedAt >= LEGACY_CUTOFF);
         setChats(prev => {
           const byId = new Map(prev.map(c => [c.id, c]));
           for (const c of cloud) {
@@ -514,9 +524,13 @@ function ChatApp({ user }) {
         });
         const cloudAt = new Map(cloud.map(c => [c.id, c.updatedAt]));
         const toPush = local.filter(c => !cloudAt.has(c.id) || c.updatedAt > cloudAt.get(c.id));
-        if (toPush.length) await supabase.from("chats").upsert(toPush.map(c => chatToRow(c, user.id)));
+        if (toPush.length) {
+          const { error: pushErr } = await supabase.from("chats").upsert(toPush.map(c => chatToRow(c, user.id)));
+          if (pushErr) throw pushErr;
+        }
+        setCloudError("");
       } catch (e) {
-        console.log("cloud sync failed:", e.message);
+        setCloudError(`chats: ${e.message}`);
       }
     })();
     return () => { dead = true; };
@@ -560,6 +574,8 @@ function ChatApp({ user }) {
   useEffect(() => {
     if (skipPushRef.current) { skipPushRef.current = false; return; }
     if (messages.length <= 1) return;
+    const stored = chatsRef.current.find(c => c.id === chatId);
+    if (stored && stored.messages === messages) return; // just opened, nothing changed
     const firstUser = messages.find(m => m.role === "user");
     const title = (firstUser ? (firstUser.auto && firstUser.fileNames && firstUser.fileNames.length ? "📎 " + firstUser.fileNames.join(", ") : firstUser.content) : "New chat").replace(/\s+/g, " ").slice(0, 60);
     const updatedAt = Date.now();
@@ -575,7 +591,7 @@ function ChatApp({ user }) {
     const c = chatsRef.current.find(x => x.id === id);
     if (!c) return;
     const { error } = await supabase.from("chats").upsert(chatToRow(c, user.id));
-    if (error) console.log("save to cloud failed:", error.message);
+    setCloudError(error ? `chats: ${error.message}` : "");
   }
 
   function handleScroll(e) {
@@ -659,8 +675,9 @@ function ChatApp({ user }) {
 
   // Ready to be linked to Supabase later: insert this payload into a feedback table
   function sendFeedback(msg, rating, comment) {
+    const report = ({ error }) => setCloudError(error ? `feedback: ${error.message}` : "");
     if (!rating && !comment) {
-      supabase.from("feedback").delete().eq("user_id", user.id).eq("message_id", msg.id).then(() => {});
+      supabase.from("feedback").delete().eq("user_id", user.id).eq("message_id", msg.id).then(report);
       return;
     }
     const idx = messages.findIndex(m => m.id === msg.id);
@@ -676,7 +693,7 @@ function ChatApp({ user }) {
     };
     supabase.from("feedback")
       .upsert({ user_id: user.id, ...payload }, { onConflict: "user_id,message_id" })
-      .then(({ error }) => { if (error) console.log("feedback failed:", error.message); });
+      .then(report);
   }
 
   function rateMessage(id, value) {
@@ -741,6 +758,7 @@ function ChatApp({ user }) {
 
   async function sendMessage(override) {
     focusInput();
+    const thisChat = chatId;
     const attached = typeof override === "string" ? [] : files;
     const fileContext = Object.values(
       messages.flatMap(m => m.files || []).reduce((acc, f) => ({ ...acc, [f.name]: f }), {})
@@ -847,6 +865,7 @@ function ChatApp({ user }) {
     } finally {
       setBusy(false);
       focusInput();
+      setTimeout(() => pushChat(thisChat), 700);
     }
   }
 
@@ -1155,13 +1174,13 @@ function ChatApp({ user }) {
             style={[styles.headerBtn, showHistory && !showFeedback && styles.headerBtnActive]}
             onPress={() => { setShowFeedback(false); setShowHistory(v => !v); }}
           >
-            <Text style={styles.headerBtnText}>🕘 History</Text>
+            <Text style={styles.headerBtnText}>History</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerBtn, showFeedback && styles.headerBtnActive]}
             onPress={() => setShowFeedback(v => !v)}
           >
-            <Text style={styles.headerBtnText}>{isWide ? "👍 Feedback" : "👍"}</Text>
+            <Text style={styles.headerBtnText}>{isWide ? "Feedback" : "Feedback"}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.headerBtn} onPress={() => supabase.auth.signOut()}>
             <LogOut size={14} color="#9BDFFF" strokeWidth={2.2} />
@@ -1190,6 +1209,12 @@ function ChatApp({ user }) {
           )}
         </View>
 
+        {cloudError ? (
+          <TouchableOpacity onPress={() => pushChat(chatId)}>
+            <Text style={styles.cloudError}>Could not save to your account ({cloudError}). Tap to retry.</Text>
+          </TouchableOpacity>
+        ) : null}
+
         <Text style={styles.footer}>Created by Ramzi • AI responses can be wrong. Verify important information.</Text>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -1198,20 +1223,29 @@ function ChatApp({ user }) {
 
 export default function Root() {
   const [session, setSession] = useState(undefined);
+  const [recovering, setRecovering] = useState(RECOVERY_LINK);
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      if (!data.session) setRecovering(false); // expired or used link
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+      setSession(s);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
   if (session === undefined) {
     return <View style={{ flex: 1, backgroundColor: "#050B16", alignItems: "center", justifyContent: "center" }}><ActivityIndicator color="#32B8FF" /></View>;
   }
-  if (!session) return <AuthScreen />;
+  if (recovering && session) return <ResetPasswordScreen onDone={() => setRecovering(false)} />;
+  if (!session) return <AuthScreen expired={LINK_EXPIRED} />;
   return <ChatApp key={session.user.id} user={session.user} />;
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#050B16" },
+    cloudError: { color: "#FF8A8A", fontSize: 11, textAlign: "center", paddingVertical: 4 },
   toBottom: { position: "absolute", bottom: 10, left: "50%", marginLeft: -20, width: 40, height: 40, borderRadius: 20, backgroundColor: "#0D3150", borderWidth: 1, borderColor: "#32B8FF", alignItems: "center", justifyContent: "center" },
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 10, paddingBottom: 8, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: "#123A5A" },
