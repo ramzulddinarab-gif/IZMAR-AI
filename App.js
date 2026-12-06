@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   SafeAreaView, View, Text, TextInput, TouchableOpacity, FlatList, Image,
-  StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, useWindowDimensions, Linking
+  StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, useWindowDimensions, Linking, PanResponder
 } from "react-native";
 import * as Speech from "expo-speech";
+import { Pencil } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip } from "lucide-react-native";
+import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -16,6 +17,7 @@ const API_URL =
     ? "http://localhost:3000"
     : "https://izmar-ai.vercel.app";
 const STORAGE_KEY = "zentrix_chats_v1";
+const SIDEBAR_KEY = "zentrix_sidebar_w";
 const ACCESS_KEY = process.env.EXPO_PUBLIC_ACCESS_KEY || "";
 const TEXT_EXT = /\.(txt|md|csv|json|js|jsx|ts|tsx|py|html|css|xml|yml|yaml|log|java|c|cpp|cs|go|rs|sql|sh)$/i;
 const MAX_TEXT_CHARS = 200000;
@@ -167,6 +169,139 @@ const looksCut = t => {
   return s.length > 800 && !/[.!?…"'”’)\]:;]$/.test(s);
 };
 
+const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
+const FENCE = "\u0060\u0060\u0060";
+const INLINE_RE = /(\*\*[^*\n]+\*\*|\u0060[^\u0060\n]+\u0060|https?:\/\/[^\s)]*[^\s).,;:!?])/g;
+const LIST_RE = /^(\s*)([-•*]|\d{1,3}[.)]|[ivxIVX]{2,5}[.)]|[a-zA-Z][.)])\s+(\S.*)$/;
+const HEAD_RE = /^(#{1,4})\s+(.+)$/;
+const HR_RE = /^\s*([-_*])\1{2,}\s*$/;
+const QUOTE_RE = /^\s*>\s?(.*)$/;
+
+function Inline({ text, style }) {
+  const parts = String(text).split(INLINE_RE).filter(p => p !== "");
+  return (
+    <Text style={style} selectable>
+      {parts.map((p, i) => {
+        if (/^\*\*[^*\n]+\*\*$/.test(p)) return <Text key={i} style={styles.bold}>{p.slice(2, -2)}</Text>;
+        if (p.length > 2 && p[0] === "\u0060" && p[p.length - 1] === "\u0060") {
+          return <Text key={i} style={styles.inlineCode}>{p.slice(1, -1)}</Text>;
+        }
+        if (/^https?:\/\//.test(p)) return <Text key={i} style={styles.link} onPress={() => openLink(p)}>{p}</Text>;
+        return p;
+      })}
+    </Text>
+  );
+}
+
+function FormattedText({ text }) {
+  const blocks = [];
+  let para = [];
+  let code = null;
+  const flush = () => {
+    if (para.length) { blocks.push({ t: "p", v: para.join("\n") }); para = []; }
+  };
+  for (const raw of String(text).replace(/<br\s*\/?>/gi, "\n").split("\n")) {
+    if (raw.trim().startsWith(FENCE)) {
+      if (code) { blocks.push({ t: "code", v: code.join("\n") }); code = null; }
+      else { flush(); code = []; }
+      continue;
+    }
+    if (code) { code.push(raw); continue; }
+    if (!raw.trim()) { flush(); continue; }
+    let m;
+    if (HR_RE.test(raw)) { flush(); blocks.push({ t: "hr" }); }
+    else if ((m = raw.match(HEAD_RE))) { flush(); blocks.push({ t: "h", level: Math.min(m[1].length, 3), v: m[2] }); }
+    else if ((m = raw.match(QUOTE_RE))) { flush(); blocks.push({ t: "quote", v: m[1] }); }
+    else if ((m = raw.match(LIST_RE))) {
+      flush();
+      blocks.push({ t: "li", indent: Math.min(3, Math.floor(m[1].replace(/\t/g, "  ").length / 2)), marker: m[2], v: m[3] });
+    }
+    else para.push(raw);
+  }
+  flush();
+  if (code) blocks.push({ t: "code", v: code.join("\n") });
+  return (
+    <View>
+      {blocks.map((b, i) => {
+        if (b.t === "h") {
+          return <Inline key={i} text={b.v} style={[styles.h, b.level === 1 ? styles.h1 : b.level === 2 ? styles.h2 : styles.h3]} />;
+        }
+        if (b.t === "p") return <Inline key={i} text={b.v} style={[styles.message, styles.para]} />;
+        if (b.t === "li") {
+          const glyph = /^[-•*]$/.test(b.marker) ? ["•", "◦", "▪", "▪"][b.indent] : b.marker;
+          return (
+            <View key={i} style={[styles.liRow, { paddingLeft: b.indent * 18 }]}>
+              <Text style={[styles.message, styles.marker]}>{glyph}</Text>
+              <Inline text={b.v} style={[styles.message, styles.liText]} />
+            </View>
+          );
+        }
+        if (b.t === "quote") {
+          return (
+            <View key={i} style={styles.quoteBox}>
+              <Inline text={b.v} style={[styles.message, styles.quoteText]} />
+            </View>
+          );
+        }
+        if (b.t === "hr") return <View key={i} style={styles.hrLine} />;
+        return (
+          <View key={i} style={styles.codeBox}>
+            <Text style={styles.codeText} selectable>{b.v}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function FeedbackBox({ initial, onSave, onCancel }) {
+  const [text, setText] = useState(initial || "");
+  return (
+    <View style={styles.feedbackBox}>
+      <TextInput
+        style={styles.feedbackInput}
+        value={text}
+        onChangeText={setText}
+        placeholder="Tell us how this answer could be better..."
+        placeholderTextColor="#7893AB"
+        multiline
+        maxLength={1000}
+        autoFocus
+      />
+      <View style={styles.feedbackRow}>
+        <TouchableOpacity style={styles.feedbackBtn} onPress={() => onSave(text.trim())}>
+          <Text style={styles.speakBtnText}>Submit</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.feedbackBtn} onPress={onCancel}>
+          <Text style={styles.speakBtnText}>Cancel</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const isRenamed = (list, id) => !!(list.find(c => c.id === id) || {}).renamed;
+const keepTitle = (list, id, auto) => {
+  const c = list.find(x => x.id === id);
+  return c && c.renamed ? c.title : auto;
+};
+
+function RenameInput({ initial, onDone }) {
+  const [t, setT] = useState(initial);
+  return (
+    <TextInput
+      style={styles.stripRename}
+      value={t}
+      onChangeText={setT}
+      autoFocus
+      selectTextOnFocus
+      maxLength={60}
+      onSubmitEditing={() => onDone(t)}
+      onBlur={() => onDone(t)}
+    />
+  );
+}
+
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
 const cleanText = t => String(t)
@@ -174,6 +309,9 @@ const cleanText = t => String(t)
   .replace(/^\s{0,3}#{1,6}\s+/gm, "")
   .replace(/^\s*(-{3,}|_{3,}|={3,})\s*$/gm, "")
   .replace(/\*\*/g, "")
+  .replace(/\u0060{3}[a-z]*/gi, "")
+  .replace(/\u0060([^\u0060\n]+)\u0060/g, "$1")
+  .replace(/^\s*>\s?/gm, "")
   .replace(/^(\s*)\*\s+/gm, "$1- ")
   .replace(/\*([^*\n]+)\*/g, "$1")
   .replace(/\n{3,}/g, "\n\n")
@@ -230,8 +368,29 @@ export default function App() {
   const [files, setFiles] = useState([]);
   const [fileError, setFileError] = useState("");
     const listRef = useRef(null);
+    const [sidebarW, setSidebarW] = useState(280);
+    const sidebarWRef = useRef(280);
+    const dragStartW = useRef(280);
+    const [renamingId, setRenamingId] = useState(null);
+    const resizer = useRef(
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => { dragStartW.current = sidebarWRef.current; },
+        onPanResponderMove: (_e, g) => {
+          const w = Math.max(200, Math.min(480, dragStartW.current + g.dx));
+          sidebarWRef.current = w;
+          setSidebarW(w);
+        },
+        onPanResponderRelease: () => {
+          AsyncStorage.setItem(SIDEBAR_KEY, String(Math.round(sidebarWRef.current))).catch(() => {});
+        }
+      })
+    ).current;
       const abortRef = useRef(null);
       const stoppedRef = useRef(false);
+        const inputRef = useRef(null);
+        const [commentFor, setCommentFor] = useState(null);
 
     useEffect(() => {
       if (Platform.OS !== "web") return;
@@ -283,6 +442,32 @@ export default function App() {
     return () => document.removeEventListener("paste", onPaste);
   }, [busy]);
 
+    // tab icon (web)
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    try {
+      const uri = Image.resolveAssetSource(require("./assets/favicon.png")).uri;
+      let link = document.querySelector("link[rel~='icon']");
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = "icon";
+        document.head.appendChild(link);
+      }
+      link.type = "image/png";
+      link.href = uri;
+    } catch (e) {}
+  }, []);
+
+  // restore the saved sidebar width
+  useEffect(() => {
+    AsyncStorage.getItem(SIDEBAR_KEY)
+      .then(v => {
+        const n = Number(v);
+        if (n >= 200 && n <= 480) { sidebarWRef.current = n; setSidebarW(n); }
+      })
+      .catch(() => {});
+  }, []);
+
   // load saved chats once
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
@@ -303,7 +488,7 @@ export default function App() {
     const firstUser = messages.find(m => m.role === "user");
     const title = (firstUser ? (firstUser.auto && firstUser.fileNames && firstUser.fileNames.length ? "📎 " + firstUser.fileNames.join(", ") : firstUser.content) : "New chat").replace(/\s+/g, " ").slice(0, 60);
     setChats(prev => [
-      { id: chatId, title, updatedAt: Date.now(), messages },
+      { id: chatId, title: keepTitle(prev, chatId, title), renamed: isRenamed(prev, chatId), updatedAt: Date.now(), messages },
       ...prev.filter(c => c.id !== chatId)
     ]);
   }, [messages]);
@@ -360,7 +545,49 @@ export default function App() {
       setFileError(problems.join(" | "));
     } catch (e) {
       setFileError("Could not read that file.");
+    } finally {
+      focusInput();
     }
+  }
+
+  function focusInput() {
+    setTimeout(() => {
+      const el = inputRef.current;
+      if (el && el.focus) el.focus();
+    }, 60);
+  }
+
+  useEffect(() => { focusInput(); }, []);
+
+  // Ready to be linked to Supabase later: insert this payload into a feedback table
+  function sendFeedback(msg, rating, comment) {
+    const idx = messages.findIndex(m => m.id === msg.id);
+    const prevUser = idx > 0 ? [...messages.slice(0, idx)].reverse().find(m => m.role === "user") : null;
+    const payload = {
+      chat_id: chatId,
+      message_id: msg.id,
+      rating,
+      comment,
+      question: String((prevUser && prevUser.content) || "").slice(0, 2000),
+      reply: String(msg.content || "").slice(0, 4000),
+      created_at: new Date().toISOString()
+    };
+    console.log("feedback", payload);
+  }
+
+  function rateMessage(id, value) {
+    const msg = messages.find(m => m.id === id);
+    if (!msg) return;
+    const rating = msg.rating === value ? null : value;
+    setMessages(cur => cur.map(m => (m.id === id ? { ...m, rating } : m)));
+    sendFeedback(msg, rating, msg.comment || "");
+  }
+
+  function saveComment(id, text) {
+    const msg = messages.find(m => m.id === id);
+    setMessages(cur => cur.map(m => (m.id === id ? { ...m, comment: text } : m)));
+    setCommentFor(null);
+    if (msg) sendFeedback(msg, msg.rating || null, text);
   }
 
   const upsertReply = (id, patch) =>
@@ -384,6 +611,7 @@ export default function App() {
   }
 
   async function sendMessage(override) {
+    focusInput();
     const attached = typeof override === "string" ? [] : files;
     const fileContext = Object.values(
       messages.flatMap(m => m.files || []).reduce((acc, f) => ({ ...acc, [f.name]: f }), {})
@@ -482,6 +710,7 @@ export default function App() {
       }]);
     } finally {
       setBusy(false);
+      focusInput();
     }
   }
 
@@ -493,7 +722,19 @@ export default function App() {
     }
   }
 
+  function startRename(chat) {
+    setRenamingId(chat.id);
+  }
+
+  function commitRename(id, text) {
+    setRenamingId(null);
+    const t = String(text || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!t) return;
+    setChats(prev => prev.map(c => (c.id === id ? { ...c, title: t, renamed: true } : c)));
+  }
+
   function newChat() {
+    focusInput();
     if (busy) return;
     Speech.stop();
     setMessages([WELCOME]);
@@ -505,6 +746,7 @@ export default function App() {
   function openChat(chat) {
     if (busy) return;
     Speech.stop();
+    focusInput();
     setMessages(chat.messages);
     setChatId(chat.id);
     if (!isWide) setShowHistory(false);
@@ -567,7 +809,9 @@ export default function App() {
         <Text style={styles.role}>{mine ? "YOU" : "ZENTRIX AI"}</Text>
                 {item.status ? <Text style={styles.statusNote}>{item.status}</Text> : null}
                 {!item.auto && (!!item.content || !item.streaming) && (
-                  <RichText text={cleanText(item.content) + (item.streaming ? " ▍" : "")} />
+                  mine
+                    ? <RichText text={cleanText(item.content)} />
+                    : <FormattedText text={String(item.content || "") + (item.streaming ? " ▍" : "")} />
                 )}
                 {item.fileNames && item.fileNames.length > 0 && (
                   <Text style={styles.fileNote}>{"📎 " + item.fileNames.join(", ")}</Text>
@@ -600,7 +844,24 @@ export default function App() {
               onPress={() => copyMessage(item)}
             />
           )}
+          {!mine && item.id !== "welcome" && !item.streaming && (
+            <>
+              <IconButton icon={ThumbsUp} onPress={() => rateMessage(item.id, "up")} active={item.rating === "up"} />
+              <IconButton icon={ThumbsDown} onPress={() => rateMessage(item.id, "down")} active={item.rating === "down"} />
+              <IconButton icon={MessageSquare} label="Feedback" onPress={() => setCommentFor(item.id)} active={!!item.comment} />
+            </>
+          )}
         </View>
+        {!mine && commentFor === item.id && (
+          <FeedbackBox
+            initial={item.comment}
+            onSave={text => saveComment(item.id, text)}
+            onCancel={() => setCommentFor(null)}
+          />
+        )}
+        {!mine && !!item.comment && commentFor !== item.id && (
+          <Text style={styles.feedbackNote}>Your feedback: {item.comment}</Text>
+        )}
       </View>
     );
   };
@@ -608,17 +869,24 @@ export default function App() {
   const renderStrip = ({ item }) => (
     <TouchableOpacity
       style={[styles.strip, item.id === chatId && styles.stripActive]}
-      onPress={() => openChat(item)}
+      onPress={() => (renamingId === item.id ? null : openChat(item))}
       activeOpacity={0.7}
     >
       <View style={{ flex: 1 }}>
-        <Text style={styles.stripTitle} numberOfLines={1}>{item.title}</Text>
+        {renamingId === item.id ? (
+          <RenameInput initial={item.title} onDone={text => commitRename(item.id, text)} />
+        ) : (
+          <Text style={styles.stripTitle} numberOfLines={1}>{item.title}</Text>
+        )}
         <Text style={styles.stripMeta}>
           {item.messages.length - 1} messages • {new Date(item.updatedAt).toLocaleString()}
         </Text>
       </View>
+      <TouchableOpacity onPress={() => startRename(item)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+        <Pencil size={16} color="#7893AB" strokeWidth={2} />
+      </TouchableOpacity>
       <TouchableOpacity onPress={() => deleteChat(item.id)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-        <Text style={styles.stripDelete}>✕</Text>
+        <Trash2 size={17} color="#7893AB" strokeWidth={2} />
       </TouchableOpacity>
     </TouchableOpacity>
   );
@@ -629,6 +897,7 @@ export default function App() {
       contentContainerStyle={styles.sidebarContent}
       data={chats}
       keyExtractor={c => c.id}
+      extraData={`${chatId}-${renamingId}`}
       renderItem={renderStrip}
       ListHeaderComponent={<Text style={styles.historyTitle}>CHAT HISTORY</Text>}
       ListEmptyComponent={<Text style={styles.emptyText}>No saved chats yet. Start chatting and they will show up here.</Text>}
@@ -644,7 +913,7 @@ export default function App() {
         data={messages}
         keyExtractor={item => item.id}
         renderItem={renderMessage}
-        extraData={`${speakingId}-${copiedId}-${busy}`}
+        extraData={`${speakingId}-${copiedId}-${busy}-${commentFor}`}
         onContentSizeChange={() => listRef.current && listRef.current.scrollToEnd({ animated: true })}
         ListHeaderComponent={
           messages.length === 1
@@ -688,9 +957,10 @@ export default function App() {
           </TouchableOpacity>
           <TextInput
             style={styles.input}
+            ref={inputRef}
             value={input}
             onChangeText={setInput}
-            placeholder="Ask ZENTRIX AI anything... (you can paste attachments)"
+            placeholder={isWide ? "Ask ZENTRIX AI anything... (paste images with Ctrl+V)" : "Ask ZENTRIX AI..."}
             placeholderTextColor="#7893AB"
             multiline
             numberOfLines={1}
@@ -715,7 +985,7 @@ export default function App() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={styles.header}>
-          <Image source={require("./assets/logo.jpeg")} style={styles.logo} resizeMode="cover" />
+          <Image source={require("./assets/z-icon.png")} style={styles.logo} resizeMode="cover" />
           <View style={styles.titleBox}>
             <Text style={styles.title}>ZENTRIX <Text style={styles.titleAccent}>AI</Text></Text>
             <Text style={styles.subtitle}>BEYOND INTELLIGENCE. BEYOND LIMITS.</Text>
@@ -733,7 +1003,10 @@ export default function App() {
 
         <View style={styles.body}>
           {showHistory && (
-            <View style={isWide ? styles.sidebar : styles.sidebarFull}>{historyList}</View>
+            <View style={isWide ? [styles.sidebar, { width: sidebarW }] : styles.sidebarFull}>
+              {historyList}
+              {isWide && <View {...resizer.panHandlers} style={styles.resizeHandle} />}
+            </View>
           )}
           {(isWide || !showHistory) && chatPanel}
         </View>
@@ -787,6 +1060,8 @@ const styles = StyleSheet.create({
   main: { flex: 1 },
   inner: { width: "100%", maxWidth: 860, alignSelf: "center", paddingHorizontal: 14 },
   emptyText: { color: "#7893AB", fontSize: 13, marginTop: 10 },
+  resizeHandle: { position: "absolute", right: 0, top: 0, bottom: 0, width: 8, ...Platform.select({ web: { cursor: "col-resize", userSelect: "none" } }) },
+  stripRename: { color: "#E5F3FF", fontSize: 14, fontWeight: "600", paddingVertical: 0, borderBottomWidth: 1, borderBottomColor: "#32B8FF", ...Platform.select({ web: { outlineStyle: "none" } }) },
   strip: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#0D1A29", borderWidth: 1, borderColor: "#16466A", borderRadius: 14, paddingVertical: 11, paddingHorizontal: 14 },
   stripActive: { borderColor: "#32B8FF", backgroundColor: "#0D3150" },
   stripTitle: { color: "#E5F3FF", fontSize: 14, fontWeight: "600" },
@@ -807,5 +1082,25 @@ const styles = StyleSheet.create({
   fileChipText: { color: "#7FD4FF", fontSize: 11, fontWeight: "600", flexShrink: 1 },
   fileError: { color: "#FF8A8A", fontSize: 11 },
   fileNote: { color: "#7FD4FF", fontSize: 11, marginTop: 6 },
-  statusNote: { color: "#7FD4FF", fontSize: 12, fontStyle: "italic", marginBottom: 4 }
+  statusNote: { color: "#7FD4FF", fontSize: 12, fontStyle: "italic", marginBottom: 4 },
+  para: { marginBottom: 8 },
+  h: { color: "#F2FAFF", fontWeight: "800", textDecorationLine: "underline", textDecorationColor: "#32B8FF", marginTop: 10, marginBottom: 6 },
+  h1: { fontSize: 22, lineHeight: 30 },
+  h2: { fontSize: 18, lineHeight: 26 },
+  h3: { fontSize: 16, lineHeight: 24, textDecorationLine: "none", color: "#9BDFFF" },
+  bold: { fontWeight: "800", color: "#FFFFFF" },
+  inlineCode: { fontFamily: MONO, fontSize: 13, color: "#9BDFFF", backgroundColor: "#0B2540" },
+  liRow: { flexDirection: "row", marginBottom: 4 },
+  liText: { flex: 1 },
+  marker: { color: "#55BFFF", minWidth: 26 },
+  quoteBox: { borderLeftWidth: 3, borderLeftColor: "#32B8FF", paddingLeft: 10, marginBottom: 8 },
+  quoteText: { fontStyle: "italic", color: "#B7D6EC" },
+  hrLine: { height: 1, backgroundColor: "#16466A", marginVertical: 10 },
+  codeBox: { backgroundColor: "#07121F", borderColor: "#16466A", borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 8 },
+  codeText: { color: "#CFE9FF", fontFamily: MONO, fontSize: 13, lineHeight: 19 },
+  feedbackBox: { marginTop: 8, borderColor: "#1D5A80", borderWidth: 1, borderRadius: 12, padding: 8, backgroundColor: "#0B2540" },
+  feedbackInput: { color: "#F0F8FF", minHeight: 50, maxHeight: 120, fontSize: 13, ...Platform.select({ web: { outlineStyle: "none" } }) },
+  feedbackRow: { flexDirection: "row", gap: 8, marginTop: 6 },
+  feedbackBtn: { borderColor: "#1D5A80", borderWidth: 1, borderRadius: 12, paddingVertical: 5, paddingHorizontal: 12 },
+  feedbackNote: { color: "#7FD4FF", fontSize: 11, fontStyle: "italic", marginTop: 6 }
 });
