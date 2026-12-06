@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { SafeAreaView, View, Text, TextInput, TouchableOpacity, ActivityIndicator, StyleSheet, Image, ScrollView, Platform } from "react-native";
 import { Mail, Lock, Eye, EyeOff, ArrowLeft } from "lucide-react-native";
 import { supabase } from "./supabase";
+import GoogleButton from "./GoogleButton";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PW = 6;
@@ -235,6 +236,7 @@ export default function AuthScreen({ expired }) {
           )}
           <Note msg={msg} />
           <Primary label={mode === "signin" ? "Sign in" : "Create account"} busy={busy} onPress={mode === "signin" ? signIn : signUp} />
+          <GoogleButton onError={text => setMsg(text ? { type: "err", text } : null)} />
         </>
       )}
     </Shell>

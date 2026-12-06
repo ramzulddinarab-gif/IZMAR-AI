@@ -6,12 +6,17 @@ import {
 import * as Speech from "expo-speech";
 import { Pencil } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare, ArrowDown, LogOut } from "lucide-react-native";
+import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare, ArrowDown, LogOut, User } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
 import AuthScreen, { ResetPasswordScreen } from "./AuthScreen";
 import FeedbackScreen from "./FeedbackScreen";
+import CodeBlock from "./CodeBlock";
+import ProfileScreen from "./ProfileScreen";
+import DocPanel, { DocCard } from "./DocPanel";
+import { parseMessage, getDoc, speechText } from "./docs";
+import { injectWebStyles } from "./webStyles";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
 const API_URL =
@@ -258,11 +263,23 @@ function FormattedText({ text }) {
           );
         }
         if (b.t === "hr") return <View key={i} style={styles.hrLine} />;
-        return (
-          <View key={i} style={styles.codeBox}>
-            <Text style={styles.codeText} selectable>{b.v}</Text>
-          </View>
-        );
+        return <CodeBlock key={i} code={b.v} />;
+      })}
+    </View>
+  );
+}
+
+function AssistantBody({ item, onOpenDoc, activeKey }) {
+  const segs = parseMessage(item.content || "", !!item.streaming);
+  return (
+    <View>
+      {segs.map((s, i) => {
+        if (s.type === "doc") {
+          return <DocCard key={i} title={s.title} writing={!s.complete} active={activeKey === `${item.id}:${s.n}`} onPress={() => onOpenDoc(item.id, s.n)} />;
+        }
+        if (!s.v.trim()) return null;
+        const last = i === segs.length - 1;
+        return <FormattedText key={i} text={s.v + (item.streaming && last ? " ▍" : "")} />;
       })}
     </View>
   );
@@ -319,6 +336,7 @@ function RenameInput({ initial, onDone }) {
 const WELCOME = { id: "welcome", role: "assistant", content: "Hello! I am ZENTRIX AI. How can I help you today?" };
 const newId = () => String(Date.now()) + Math.random().toString(36).slice(2, 7);
 const cleanText = t => String(t)
+  .replace(/^[ \t]*\[\[(DOC:[^\]\n]*|\/DOC)\]\][ \t]*\n?/gm, "")
   .replace(/<br\s*\/?>/gi, "\n")
   .replace(/^\s{0,3}#{1,6}\s+/gm, "")
   .replace(/^\s*(-{3,}|_{3,}|={3,})\s*$/gm, "")
@@ -362,6 +380,22 @@ function RichText({ text }) {
       )}
     </Text>
   );
+}
+
+async function callApi(path, body) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const res = await fetch(`${API_URL}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(ACCESS_KEY ? { "x-access-key": ACCESS_KEY } : {}),
+      ...(session ? { Authorization: `Bearer ${session.access_token}` } : {})
+    },
+    body: JSON.stringify(body || {})
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Server returned ${res.status}`);
+  return data;
 }
 
 function ChatApp({ user }) {
@@ -416,6 +450,25 @@ function ChatApp({ user }) {
         const busyRef = useRef(false); busyRef.current = busy;
         const chatIdRef = useRef(chatId); chatIdRef.current = chatId;
         const storageKey = `${STORAGE_KEY}_${user.id}`;
+
+        const [docRef, setDocRef] = useState(null);
+        const [showProfile, setShowProfile] = useState(false);
+        const docMsg = docRef ? messages.find(m => m.id === docRef.msgId) : null;
+        const doc = docMsg ? getDoc(docMsg.content, !!docMsg.streaming, docRef.n) : null;
+        const docWidth = Math.min(560, Math.max(340, Math.round(width * 0.4)));
+        function toggleDoc(msgId, n) {
+          setDocRef(cur => (cur && cur.msgId === msgId && cur.n === n ? null : { msgId, n }));
+        }
+
+        // send the welcome email once (the server decides if it is still needed)
+        useEffect(() => {
+          (async () => {
+            try {
+              const { data } = await supabase.from("profiles").select("welcomed").eq("id", user.id).maybeSingle();
+              if (data && data.welcomed === false) await callApi("/api/welcome");
+            } catch (e) {}
+          })();
+        }, []);
 
     useEffect(() => {
       if (Platform.OS !== "web") return;
@@ -841,7 +894,7 @@ function ChatApp({ user }) {
                 Speech.stop();
         setSpeakingId(replyId);
         const finish = () => setSpeakingId(cur => (cur === replyId ? null : cur));
-        Speech.speak(cleanText(reply).split("\n\nSources:")[0], {
+        Speech.speak(cleanText(speechText(reply)).split("\n\nSources:")[0], {
           onDone: finish,
           onStopped: finish,
           onError: finish,
@@ -892,6 +945,8 @@ function ChatApp({ user }) {
   function newChat() {
     focusInput();
     if (busy) return;
+    setDocRef(null);
+    setShowProfile(false);
     Speech.stop();
     setShowFeedback(false);
     stickRef.current = true; setShowDown(false);
@@ -903,6 +958,8 @@ function ChatApp({ user }) {
 
   function openChat(chat) {
     if (busy) return;
+    setDocRef(null);
+    setShowProfile(false);
     Speech.stop();
     stickRef.current = true; setShowDown(false);
     focusInput();
@@ -937,7 +994,7 @@ function ChatApp({ user }) {
         return genderMatch && (v.language || "").toLowerCase().startsWith("en");
       });
       const done = () => setSpeakingId(cur => (cur === msg.id ? null : cur));
-      Speech.speak(cleanText(msg.content).split("\n\nSources:")[0], {
+      Speech.speak(cleanText(speechText(msg.content)).split("\n\nSources:")[0], {
         language: "en-US",
         ...(preferred ? { voice: preferred.identifier } : {
           pitch: voiceChoice === "female" ? 1.08 : 0.88
@@ -973,7 +1030,7 @@ function ChatApp({ user }) {
                 {!item.auto && (!!item.content || !item.streaming) && (
                   mine
                     ? <RichText text={cleanText(item.content)} />
-                    : <FormattedText text={String(item.content || "") + (item.streaming ? " ▍" : "")} />
+                    : <AssistantBody item={item} onOpenDoc={toggleDoc} activeKey={docRef ? `${docRef.msgId}:${docRef.n}` : ""} />
                 )}
                 {item.fileNames && item.fileNames.length > 0 && (
                   <Text style={styles.fileNote}>{"📎 " + item.fileNames.join(", ")}</Text>
@@ -1076,7 +1133,7 @@ function ChatApp({ user }) {
           data={messages}
           keyExtractor={item => item.id}
           renderItem={renderMessage}
-          extraData={`${speakingId}-${copiedId}-${busy}-${commentFor}`}
+          extraData={`${speakingId}-${copiedId}-${busy}-${commentFor}-${docRef ? docRef.msgId + docRef.n : ""}`}
           onScroll={handleScroll}
           scrollEventThrottle={16}
           onContentSizeChange={() => {
@@ -1172,15 +1229,21 @@ function ChatApp({ user }) {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerBtn, showHistory && !showFeedback && styles.headerBtnActive]}
-            onPress={() => { setShowFeedback(false); setShowHistory(v => !v); }}
+            onPress={() => { setShowFeedback(false); setShowProfile(false); setShowHistory(v => !v); }}
           >
             <Text style={styles.headerBtnText}>History</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerBtn, showFeedback && styles.headerBtnActive]}
-            onPress={() => setShowFeedback(v => !v)}
+            onPress={() => { setShowProfile(false); setShowFeedback(v => !v); }}
           >
             <Text style={styles.headerBtnText}>{isWide ? "Feedback" : "Feedback"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.headerBtn, showProfile && styles.headerBtnActive]}
+            onPress={() => { setShowFeedback(false); setShowProfile(v => !v); }}
+          >
+            <User size={14} color="#9BDFFF" strokeWidth={2.2} />
           </TouchableOpacity>
           <TouchableOpacity style={styles.headerBtn} onPress={() => supabase.auth.signOut()}>
             <LogOut size={14} color="#9BDFFF" strokeWidth={2.2} />
@@ -1188,7 +1251,16 @@ function ChatApp({ user }) {
         </View>
 
         <View style={styles.body}>
-          {showFeedback ? (
+          {showProfile ? (
+            <ProfileScreen
+              user={user}
+              api={callApi}
+              chatCount={chats.length}
+              messageCount={chats.reduce((n, c) => n + Math.max(0, c.messages.length - 1), 0)}
+              onClose={() => { setShowProfile(false); focusInput(); }}
+              onSignOut={() => supabase.auth.signOut()}
+            />
+          ) : showFeedback ? (
             <FeedbackScreen
               user={user}
               hasChat={id => chats.some(c => c.id === id)}
@@ -1198,13 +1270,18 @@ function ChatApp({ user }) {
             />
           ) : (
             <>
-              {showHistory && (
+              {showHistory && !(doc && !isWide) && (
                 <View style={isWide ? [styles.sidebar, { width: sidebarW }] : styles.sidebarFull}>
                   {historyList}
                   {isWide && <View {...resizer.panHandlers} style={styles.resizeHandle} />}
                 </View>
               )}
-              {(isWide || !showHistory) && chatPanel}
+              {!(doc && !isWide) && (isWide || !showHistory) && chatPanel}
+              {doc && (
+                <DocPanel doc={doc} width={docWidth} isWide={isWide} onClose={() => setDocRef(null)}>
+                  <FormattedText text={doc.body} />
+                </DocPanel>
+              )}
             </>
           )}
         </View>
@@ -1224,6 +1301,7 @@ function ChatApp({ user }) {
 export default function Root() {
   const [session, setSession] = useState(undefined);
   const [recovering, setRecovering] = useState(RECOVERY_LINK);
+  useEffect(() => injectWebStyles(), []);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
