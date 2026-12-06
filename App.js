@@ -6,9 +6,12 @@ import {
 import * as Speech from "expo-speech";
 import { Pencil } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare } from "lucide-react-native";
+import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare, ArrowDown, LogOut } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { supabase } from "./supabase";
+import AuthScreen from "./AuthScreen";
+import FeedbackScreen from "./FeedbackScreen";
 
 // Browser on this PC: localhost works. For a phone, use your PC's LAN IP, e.g. http://192.168.1.20:3000
 const API_URL =
@@ -40,6 +43,12 @@ async function shrinkImage(blob) {
   }
 }
 const MAX_FILES = 3;
+
+const rowToChat = r => ({ id: r.id, title: r.title, renamed: !!r.renamed, updatedAt: Number(r.updated_at), messages: r.messages || [] });
+const chatToRow = (c, uid) => ({
+  id: c.id, user_id: uid, title: c.title, renamed: !!c.renamed, updated_at: c.updatedAt,
+  messages: c.messages.map(({ streaming, status, ...m }) => m)
+});
 
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
@@ -350,7 +359,7 @@ function RichText({ text }) {
   );
 }
 
-export default function App() {
+function ChatApp({ user }) {
   const [messages, setMessages] = useState([WELCOME]);
   const [chatId, setChatId] = useState(newId);
   const [chats, setChats] = useState([]);
@@ -391,6 +400,16 @@ export default function App() {
       const stoppedRef = useRef(false);
         const inputRef = useRef(null);
         const [commentFor, setCommentFor] = useState(null);
+        const [showFeedback, setShowFeedback] = useState(false);
+        const speakRef = useRef(true);
+        const stickRef = useRef(true);
+        const [showDown, setShowDown] = useState(false);
+        const skipPushRef = useRef(false);
+        const pushTimers = useRef({});
+        const chatsRef = useRef(chats); chatsRef.current = chats;
+        const busyRef = useRef(false); busyRef.current = busy;
+        const chatIdRef = useRef(chatId); chatIdRef.current = chatId;
+        const storageKey = `${STORAGE_KEY}_${user.id}`;
 
     useEffect(() => {
       if (Platform.OS !== "web") return;
@@ -468,30 +487,109 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // load saved chats once
+  // load saved chats: local first, then merge with the cloud
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then(raw => { if (raw) setChats(JSON.parse(raw)); })
-      .catch(() => {})
-      .finally(() => setLoaded(true));
+    let dead = false;
+    (async () => {
+      let local = [];
+      try {
+        const raw = (await AsyncStorage.getItem(storageKey)) || (await AsyncStorage.getItem(STORAGE_KEY));
+        if (raw) local = JSON.parse(raw);
+      } catch (e) {}
+      if (dead) return;
+      setChats(local);
+      setLoaded(true);
+      try {
+        const { data, error } = await supabase.from("chats").select("*").order("updated_at", { ascending: false });
+        if (error) throw error;
+        if (dead) return;
+        const cloud = (data || []).map(rowToChat);
+        setChats(prev => {
+          const byId = new Map(prev.map(c => [c.id, c]));
+          for (const c of cloud) {
+            const mine = byId.get(c.id);
+            if (!mine || c.updatedAt >= mine.updatedAt) byId.set(c.id, c);
+          }
+          return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+        });
+        const cloudAt = new Map(cloud.map(c => [c.id, c.updatedAt]));
+        const toPush = local.filter(c => !cloudAt.has(c.id) || c.updatedAt > cloudAt.get(c.id));
+        if (toPush.length) await supabase.from("chats").upsert(toPush.map(c => chatToRow(c, user.id)));
+      } catch (e) {
+        console.log("cloud sync failed:", e.message);
+      }
+    })();
+    return () => { dead = true; };
   }, []);
 
-  // save chats whenever they change
+  // save chats on this device whenever they change
   useEffect(() => {
     if (!loaded) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(chats)).catch(() => {});
+    AsyncStorage.setItem(storageKey, JSON.stringify(chats)).catch(() => {});
   }, [chats, loaded]);
 
-  // keep the current chat in the history list
+  // real time: chats changed on another device show up instantly
   useEffect(() => {
+    const channel = supabase
+      .channel(`chats-${user.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "chats", filter: `user_id=eq.${user.id}` }, payload => {
+        if (payload.eventType === "DELETE") {
+          const id = payload.old && payload.old.id;
+          if (!id) return;
+          setChats(prev => prev.filter(c => c.id !== id));
+          if (id === chatIdRef.current && !busyRef.current) {
+            skipPushRef.current = false;
+            setMessages([WELCOME]);
+            setChatId(newId());
+          }
+          return;
+        }
+        const chat = rowToChat(payload.new);
+        const mine = chatsRef.current.find(c => c.id === chat.id);
+        if (mine && mine.updatedAt >= chat.updatedAt) return; // our own echo
+        setChats(prev => [chat, ...prev.filter(c => c.id !== chat.id)].sort((a, b) => b.updatedAt - a.updatedAt));
+        if (chat.id === chatIdRef.current && !busyRef.current) {
+          skipPushRef.current = true; // don't send it straight back
+          setMessages(chat.messages);
+        }
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [user.id]);
+
+  useEffect(() => {
+    if (skipPushRef.current) { skipPushRef.current = false; return; }
     if (messages.length <= 1) return;
     const firstUser = messages.find(m => m.role === "user");
     const title = (firstUser ? (firstUser.auto && firstUser.fileNames && firstUser.fileNames.length ? "📎 " + firstUser.fileNames.join(", ") : firstUser.content) : "New chat").replace(/\s+/g, " ").slice(0, 60);
+    const updatedAt = Date.now();
     setChats(prev => [
-      { id: chatId, title: keepTitle(prev, chatId, title), renamed: isRenamed(prev, chatId), updatedAt: Date.now(), messages },
+      { id: chatId, title: keepTitle(prev, chatId, title), renamed: isRenamed(prev, chatId), updatedAt, messages },
       ...prev.filter(c => c.id !== chatId)
     ]);
+    clearTimeout(pushTimers.current[chatId]);
+    pushTimers.current[chatId] = setTimeout(() => pushChat(chatId), 800);
   }, [messages]);
+
+  async function pushChat(id) {
+    const c = chatsRef.current.find(x => x.id === id);
+    if (!c) return;
+    const { error } = await supabase.from("chats").upsert(chatToRow(c, user.id));
+    if (error) console.log("save to cloud failed:", error.message);
+  }
+
+  function handleScroll(e) {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const atBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height) < 60;
+    stickRef.current = atBottom;
+    setShowDown(prev => (prev === !atBottom ? prev : !atBottom));
+  }
+
+  function scrollToBottom() {
+    stickRef.current = true;
+    setShowDown(false);
+    if (listRef.current) listRef.current.scrollToEnd({ animated: false });
+  }
 
   async function pickFiles() {
     if (busy) return;
@@ -561,6 +659,10 @@ export default function App() {
 
   // Ready to be linked to Supabase later: insert this payload into a feedback table
   function sendFeedback(msg, rating, comment) {
+    if (!rating && !comment) {
+      supabase.from("feedback").delete().eq("user_id", user.id).eq("message_id", msg.id).then(() => {});
+      return;
+    }
     const idx = messages.findIndex(m => m.id === msg.id);
     const prevUser = idx > 0 ? [...messages.slice(0, idx)].reverse().find(m => m.role === "user") : null;
     const payload = {
@@ -572,7 +674,9 @@ export default function App() {
       reply: String(msg.content || "").slice(0, 4000),
       created_at: new Date().toISOString()
     };
-    console.log("feedback", payload);
+    supabase.from("feedback")
+      .upsert({ user_id: user.id, ...payload }, { onConflict: "user_id,message_id" })
+      .then(({ error }) => { if (error) console.log("feedback failed:", error.message); });
   }
 
   function rateMessage(id, value) {
@@ -588,6 +692,31 @@ export default function App() {
     setMessages(cur => cur.map(m => (m.id === id ? { ...m, comment: text } : m)));
     setCommentFor(null);
     if (msg) sendFeedback(msg, msg.rating || null, text);
+  }
+
+    // removing a row in the Feedback screen also clears the 👍/👎 and comment on that reply
+  function clearFeedback(row) {
+    const strip = m => (m.id === row.message_id ? { ...m, rating: null, comment: "" } : m);
+    if (row.chat_id === chatId) {
+      setMessages(cur => cur.map(strip));
+    } else {
+      setChats(prev => prev.map(c => (c.id === row.chat_id ? { ...c, messages: c.messages.map(strip), updatedAt: Date.now() } : c)));
+      setTimeout(() => pushChat(row.chat_id), 300);
+    }
+  }
+
+  function closeFeedback() {
+    stickRef.current = true;
+    setShowDown(false);
+    setShowFeedback(false);
+    focusInput();
+  }
+
+  function openFromFeedback(id) {
+    const c = chatsRef.current.find(x => x.id === id);
+    if (!c || busy) return;
+    setShowFeedback(false);
+    openChat(c);
   }
 
   const upsertReply = (id, patch) =>
@@ -621,6 +750,8 @@ export default function App() {
     if (!text || busy) return;
     const next = [...messages, { id: newId(), role: "user", content: text, auto: !typed, fileNames: attached.map(f => f.name) }];
     setMessages(next);
+    stickRef.current = true;
+    setShowDown(false);
     setInput("");
     if (typeof override !== "string") setFiles([]);
       setFileError("");
@@ -631,10 +762,15 @@ export default function App() {
       abortRef.current = controller;
       stoppedRef.current = false;
       const timer = setTimeout(() => controller.abort(), 90000);
+      const { data: { session } } = await supabase.auth.getSession();
       const response = await fetch(`${API_URL}/api/chat`, {
         signal: controller.signal,
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(ACCESS_KEY ? { "x-access-key": ACCESS_KEY } : {}) },
+        headers: {
+          "Content-Type": "application/json",
+          ...(ACCESS_KEY ? { "x-access-key": ACCESS_KEY } : {}),
+          ...(session ? { Authorization: `Bearer ${session.access_token}` } : {})
+        },
         body: JSON.stringify({
           message: text,
           stream: canStream,
@@ -676,7 +812,7 @@ export default function App() {
         sources: Array.isArray(data.sources) ? data.sources : [],
         files: Array.isArray(data.files) ? data.files : []
       });
-      if (speakReplies) {
+      if (speakRef.current && !stoppedRef.current) {
         const preferred = availableVoices.find(v => {
           const label = `${v.name || ""} ${v.identifier || ""}`.toLowerCase();
           const genderMatch = voiceChoice === "female"
@@ -730,13 +866,16 @@ export default function App() {
     setRenamingId(null);
     const t = String(text || "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (!t) return;
-    setChats(prev => prev.map(c => (c.id === id ? { ...c, title: t, renamed: true } : c)));
+    setChats(prev => prev.map(c => (c.id === id ? { ...c, title: t, renamed: true, updatedAt: Date.now() } : c)));
+    setTimeout(() => pushChat(id), 300);
   }
 
   function newChat() {
     focusInput();
     if (busy) return;
     Speech.stop();
+    setShowFeedback(false);
+    stickRef.current = true; setShowDown(false);
     setMessages([WELCOME]);
     setChatId(newId());
     setInput("");
@@ -746,6 +885,7 @@ export default function App() {
   function openChat(chat) {
     if (busy) return;
     Speech.stop();
+    stickRef.current = true; setShowDown(false);
     focusInput();
     setMessages(chat.messages);
     setChatId(chat.id);
@@ -754,6 +894,7 @@ export default function App() {
 
   function deleteChat(id) {
     if (busy) return;
+    supabase.from("chats").delete().eq("id", id).then(() => {});
     setChats(prev => prev.filter(c => c.id !== id));
     if (id === chatId) {
       setMessages([WELCOME]);
@@ -798,8 +939,10 @@ export default function App() {
     }
 
     function toggleVoice() {
-      if (speakReplies) stopSpeaking();
-      setSpeakReplies(value => !value);
+      const next = !speakRef.current;
+      speakRef.current = next;
+      if (!next) stopSpeaking();
+      setSpeakReplies(next);
     }
 
   const renderMessage = ({ item }) => {
@@ -906,24 +1049,39 @@ export default function App() {
 
   const chatPanel = (
     <View style={styles.main}>
-      <FlatList
-        ref={listRef}
-        style={styles.chat}
-        contentContainerStyle={styles.chatContent}
-        data={messages}
-        keyExtractor={item => item.id}
-        renderItem={renderMessage}
-        extraData={`${speakingId}-${copiedId}-${busy}-${commentFor}`}
-        onContentSizeChange={() => listRef.current && listRef.current.scrollToEnd({ animated: true })}
-        ListHeaderComponent={
-          messages.length === 1
-            ? <Image source={require("./assets/logo.jpeg")} style={styles.banner} resizeMode="contain" />
-            : null
-        }
-      />
-
-      <View style={styles.inner}>
-        {busy && !messages.some(m => m.streaming && m.content) && <View style={styles.loading}><ActivityIndicator color="#32B8FF"/><Text style={styles.loadingText}>ZENTRIX AI is thinking...</Text></View>}
+      <View style={{ flex: 1 }}>
+        <FlatList
+          ref={listRef}
+          style={styles.chat}
+          contentContainerStyle={styles.chatContent}
+          data={messages}
+          keyExtractor={item => item.id}
+          renderItem={renderMessage}
+          extraData={`${speakingId}-${copiedId}-${busy}-${commentFor}`}
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+          onContentSizeChange={() => {
+            if (stickRef.current && listRef.current) listRef.current.scrollToEnd({ animated: false });
+          }}
+          ListHeaderComponent={
+            messages.length === 1
+              ? <Image source={require("./assets/logo.jpeg")} style={styles.banner} resizeMode="contain" />
+              : null
+          }
+        />
+        {showDown && (
+          <TouchableOpacity style={styles.toBottom} onPress={scrollToBottom} activeOpacity={0.8}>
+            <ArrowDown size={18} color="#9BDFFF" strokeWidth={2.4} />
+          </TouchableOpacity>
+        )}
+      </View>
+            <View style={styles.inner}>
+        {busy && !messages.some(m => m.streaming && m.content) && (
+          <View style={styles.loading}>
+            <ActivityIndicator color="#32B8FF" />
+            <Text style={styles.loadingText}>ZENTRIX AI is thinking...</Text>
+          </View>
+        )}
 
         <View style={styles.controls}>
           <TouchableOpacity style={[styles.voiceButton, speakReplies && styles.voiceActive]} onPress={toggleVoice}>
@@ -994,21 +1152,42 @@ export default function App() {
             <Text style={styles.headerBtnText}>＋ New</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.headerBtn, showHistory && styles.headerBtnActive]}
-            onPress={() => setShowHistory(v => !v)}
+            style={[styles.headerBtn, showHistory && !showFeedback && styles.headerBtnActive]}
+            onPress={() => { setShowFeedback(false); setShowHistory(v => !v); }}
           >
             <Text style={styles.headerBtnText}>🕘 History</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.headerBtn, showFeedback && styles.headerBtnActive]}
+            onPress={() => setShowFeedback(v => !v)}
+          >
+            <Text style={styles.headerBtnText}>{isWide ? "👍 Feedback" : "👍"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.headerBtn} onPress={() => supabase.auth.signOut()}>
+            <LogOut size={14} color="#9BDFFF" strokeWidth={2.2} />
           </TouchableOpacity>
         </View>
 
         <View style={styles.body}>
-          {showHistory && (
-            <View style={isWide ? [styles.sidebar, { width: sidebarW }] : styles.sidebarFull}>
-              {historyList}
-              {isWide && <View {...resizer.panHandlers} style={styles.resizeHandle} />}
-            </View>
+          {showFeedback ? (
+            <FeedbackScreen
+              user={user}
+              hasChat={id => chats.some(c => c.id === id)}
+              onOpenChat={openFromFeedback}
+              onRemoved={clearFeedback}
+              onClose={closeFeedback}
+            />
+          ) : (
+            <>
+              {showHistory && (
+                <View style={isWide ? [styles.sidebar, { width: sidebarW }] : styles.sidebarFull}>
+                  {historyList}
+                  {isWide && <View {...resizer.panHandlers} style={styles.resizeHandle} />}
+                </View>
+              )}
+              {(isWide || !showHistory) && chatPanel}
+            </>
           )}
-          {(isWide || !showHistory) && chatPanel}
         </View>
 
         <Text style={styles.footer}>Created by Ramzi • AI responses can be wrong. Verify important information.</Text>
@@ -1017,9 +1196,24 @@ export default function App() {
   );
 }
 
+export default function Root() {
+  const [session, setSession] = useState(undefined);
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+  if (session === undefined) {
+    return <View style={{ flex: 1, backgroundColor: "#050B16", alignItems: "center", justifyContent: "center" }}><ActivityIndicator color="#32B8FF" /></View>;
+  }
+  if (!session) return <AuthScreen />;
+  return <ChatApp key={session.user.id} user={session.user} />;
+}
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#050B16" },
-    container: { flex: 1 },
+  toBottom: { position: "absolute", bottom: 10, left: "50%", marginLeft: -20, width: 40, height: 40, borderRadius: 20, backgroundColor: "#0D3150", borderWidth: 1, borderColor: "#32B8FF", alignItems: "center", justifyContent: "center" },
+  container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 10, paddingBottom: 8, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: "#123A5A" },
   logo: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: "#28B8FF" },
   titleBox: { flex: 1 },

@@ -488,7 +488,24 @@ app.get(["/", "/api/health"], (_req, res) =>
   res.json({ service: "ZENTRIX AI backend", status: "online", build: "files-v9" })
 );
 
-app.post(["/chat", "/api/chat"], guard, async (req, res) => {
+async function requireUser(req, res, next) {
+  if (!process.env.SUPABASE_URL) return next();
+  const token = String(req.headers.authorization || "").replace(/^Bearer /i, "");
+  if (!token) return res.status(401).json({ error: "Please sign in." });
+  try {
+    const r = await fetch(`${process.env.SUPABASE_URL}/auth/v1/user`, {
+      headers: { apikey: process.env.SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!r.ok) return res.status(401).json({ error: "Please sign in again." });
+    req.user = await r.json();
+    next();
+  } catch (e) {
+    res.status(503).json({ error: "Could not verify sign-in." });
+  }
+}
+
+app.post(["/chat", "/api/chat"], requireUser, guard, async (req, res) => {
   try {
     requestClock.enterWith({ start: Date.now() });
     const { message, history = [], attachments = [], fileContext = [], stream: wantStream = false } = req.body || {};
