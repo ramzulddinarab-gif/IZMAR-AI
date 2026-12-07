@@ -6,7 +6,7 @@ import {
 import * as Speech from "expo-speech";
 import { Pencil } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare, ArrowDown, LogOut, User, Venus, Mars } from "lucide-react-native";
+import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare,ArrowDown, LogOut, User, Venus, Mars, RefreshCw } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
@@ -503,6 +503,7 @@ function ChatApp({ user }) {
       const stoppedRef = useRef(false);
         const inputRef = useRef(null);
         const [commentFor, setCommentFor] = useState(null);
+          const [editingId, setEditingId] = useState(null);
         const [showFeedback, setShowFeedback] = useState(false);
         const [cloudError, setCloudError] = useState("");
         const speakRef = useRef(true);
@@ -870,13 +871,49 @@ function ChatApp({ user }) {
     setInput(draft);
   }
 
+  function regenerate(id) {
+    if (busy) return;
+    const idx = messages.findIndex(m => m.id === id);
+    if (idx < 0) return;
+    const draft = input;
+    sendMessage(messages[idx].content, messages.slice(0, idx));
+    setInput(draft);
+  }
+
+  function editMessage(id) {
+    if (busy) return;
+    const m = messages.find(x => x.id === id);
+    if (!m) return;
+    setEditingId(id);
+    setInput(m.content);
+    focusInput();
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setInput("");
+  }
+
+  function deleteExchange(id) {
+    if (busy) return;
+    const idx = messages.findIndex(m => m.id === id);
+    if (idx < 0) return;
+    let end = idx + 1;
+    while (end < messages.length && messages[end].role !== "user") end++;
+    const rest = [...messages.slice(0, idx), ...messages.slice(end)];
+    Speech.stop();
+    setSpeakingId(null);
+    if (rest.length <= 1) { deleteChat(chatId); return; }
+    setMessages(rest);
+  }
+
   function stopGenerating() {
     stoppedRef.current = true;
     Speech.stop();
     if (abortRef.current) abortRef.current.abort();
   }
 
-  async function sendMessage(override) {
+  async function sendMessage(override, baseMessages) {
     stopListening(true);
     focusInput();
     const thisChat = chatId;
@@ -887,7 +924,13 @@ function ChatApp({ user }) {
     const typed = (typeof override === "string" ? override : input).trim();
       const text = typed || (files.length ? "Please read the attached file(s) and summarize them." : "");
     if (!text || busy) return;
-    const next = [...messages, { id: newId(), role: "user", content: text, auto: !typed, fileNames: attached.map(f => f.name) }];
+    let base = baseMessages || messages;
+    if (!baseMessages && typeof override !== "string" && editingId) {
+      const at = messages.findIndex(m => m.id === editingId);
+      if (at > 0) base = messages.slice(0, at);
+    }
+    setEditingId(null);
+    const next = [...base, { id: newId(), role: "user", content: text, auto: !typed, fileNames: attached.map(f => f.name) }];
     setMessages(next);
     stickRef.current = true;
     setShowDown(false);
@@ -1028,6 +1071,7 @@ function ChatApp({ user }) {
   }
 
   function newChat() {
+    setEditingId(null);
     focusInput();
     if (busy) return;
     setDocRef(null);
@@ -1042,6 +1086,7 @@ function ChatApp({ user }) {
   }
 
   function openChat(chat) {
+    setEditingId(null);
     if (busy) return;
     setDocRef(null);
     setShowProfile(false);
@@ -1218,12 +1263,21 @@ function ChatApp({ user }) {
               onPress={() => (speakingId === item.id ? stopSpeaking() : speakMessage(item))}
             />
           )}
+          {mine && (
+            <IconButton icon={RefreshCw} label={isWide ? "Retry" : undefined} onPress={() => regenerate(item.id)} disabled={busy} />
+          )}
+          {mine && !item.auto && (
+            <IconButton icon={Pencil} label={isWide ? "Edit" : undefined} onPress={() => editMessage(item.id)} disabled={busy} active={editingId === item.id} />
+          )}
           {item.id !== "welcome" && (
             <IconButton
               icon={copiedId === item.id ? Check : Copy}
               label={isWide ? (copiedId === item.id ? "Copied" : "Copy") : undefined}
               onPress={() => copyMessage(item)}
             />
+          )}
+          {mine && (
+            <IconButton icon={Trash2} label={isWide ? "Delete" : undefined} onPress={() => deleteExchange(item.id)} disabled={busy} />
           )}
           {!mine && item.id !== "welcome" && !item.streaming && (
             <>
@@ -1365,6 +1419,15 @@ function ChatApp({ user }) {
           </View>
         ) : null}
 
+        {editingId ? (
+          <View style={styles.editBar}>
+            <Pencil size={12} color="#9BDFFF" strokeWidth={2.2} />
+            <Text style={styles.editBarText}>Editing message. Send to replace it and redo the reply.</Text>
+            <TouchableOpacity onPress={cancelEdit} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <X size={14} color="#9BDFFF" strokeWidth={2.2} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={styles.composer}>
           <TouchableOpacity style={styles.attachBtn} onPress={pickFiles} disabled={busy}>
             <Paperclip size={18} color="#9BDFFF" strokeWidth={2.2} />
@@ -1538,6 +1601,8 @@ const styles = StyleSheet.create({
   voiceButton: { borderColor: "#1D5A80", borderWidth: 1, borderRadius: 16, paddingVertical: 5, paddingHorizontal: 11 },
   voiceActive: { backgroundColor: "#0D3150" },
   voiceInner: { flexDirection: "row", alignItems: "center", gap: 6 },
+  editBar: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#0B2540", borderColor: "#1D5A80", borderWidth: 1, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 10, marginBottom: 6 },
+  editBarText: { flex: 1, color: "#7FD4FF", fontSize: 11 },
   voiceButtonText: { color: "#9BDFFF", fontSize: 11, fontWeight: "600" },
   composer: { flexDirection: "row", alignItems: "center", backgroundColor: "#0D1A29", borderWidth: 1, borderColor: "#1B5278", borderRadius: 16, paddingLeft: 12, paddingRight: 5, paddingVertical: 3 },
   input: {
