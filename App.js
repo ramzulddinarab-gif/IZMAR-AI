@@ -398,6 +398,61 @@ async function callApi(path, body) {
   return data;
 }
 
+const VOICE_LANG = "en-US"; // try "en-KE" (Kenyan English) or "sw-KE" (Swahili)
+
+// spoken word -> [symbol, kind]. kinds: end (hugs left word), open, close, glue, brk, dotcom
+const CMDS = {
+  "full stop": [".", "end"], "period": [".", "end"], "comma": [",", "end"],
+  "question mark": ["?", "end"], "exclamation mark": ["!", "end"], "exclamation point": ["!", "end"],
+  "colon": [":", "end"], "semicolon": [";", "end"], "semi colon": [";", "end"],
+  "ellipsis": ["…", "end"], "dot dot dot": ["…", "end"], "percent sign": ["%", "close"],
+  "open quote": ["“", "open"], "close quote": ["”", "close"], "end quote": ["”", "close"],
+  "open bracket": ["(", "open"], "close bracket": [")", "close"],
+  "open parenthesis": ["(", "open"], "close parenthesis": [")", "close"],
+  "new line": ["\n", "brk"], "new paragraph": ["\n\n", "brk"],
+  "hyphen": ["-", "glue"], "dash": [" – ", "glue"], "slash": ["/", "glue"],
+  "at sign": ["@", "glue"], "underscore": ["_", "glue"],
+  "dot com": [".com", "dotcom"], "dot org": [".org", "dotcom"], "dot net": [".net", "dotcom"], "dot ke": [".ke", "dotcom"]
+};
+
+// spoken actions at the end of a phrase
+const ACTIONS = [
+  [/\b(scratch that|delete that|undo that)\b[\s.,]*$/i, "undo"],
+  [/\b(clear all|clear everything)\b[\s.,]*$/i, "clear"],
+  [/\b(send message|send it now)\b[\s.,]*$/i, "send"],
+  [/\b(stop listening|stop dictation)\b[\s.,]*$/i, "stop"]
+];
+
+// turns raw speech into properly spaced, capitalised text that continues after `prev`
+function formatSpoken(raw, prev) {
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  let out = "";
+  let tight = !prev || /[\s(\[“"]$/.test(prev);
+  let cap = !prev.trim() || /([.!?…]|\n)\s*$/.test(prev);
+  for (let i = 0; i < words.length;) {
+    let hit = null, used = 1;
+    for (let n = Math.min(3, words.length - i); n >= 1; n--) {
+      const key = words.slice(i, i + n).join(" ").toLowerCase().replace(/[.,!?]+$/, "");
+      if (CMDS[key]) { hit = CMDS[key]; used = n; break; }
+    }
+    if (hit) {
+      const [sym, kind] = hit;
+      if (kind === "open") { out += (tight ? "" : " ") + sym; tight = true; }
+      else if (kind === "glue" || kind === "brk") { out += sym; tight = true; }
+      else { out += sym; tight = false; }
+      if ((kind === "end" && /[.!?…]/.test(sym)) || kind === "brk") cap = true;
+      i += used;
+      continue;
+    }
+    let w = words[i++];
+    if (w === "i" || /^i'(m|ll|ve|d)$/.test(w)) w = "I" + w.slice(1);
+    if (cap) { w = w[0].toUpperCase() + w.slice(1); cap = false; }
+    out += (tight ? "" : " ") + w;
+    tight = false;
+  }
+  return out;
+}
+
 function ChatApp({ user }) {
   const [messages, setMessages] = useState([WELCOME]);
   const [chatId, setChatId] = useState(newId);
@@ -412,6 +467,11 @@ function ChatApp({ user }) {
   const recogRef = useRef(null);
   const SpeechRec = Platform.OS === "web" && typeof window !== "undefined"
     ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+  const manualStopRef = useRef(true);
+  const baseRef = useRef("");
+  const segsRef = useRef([]);
+  const textRef = useRef(""); textRef.current = input;
+  const sendRef = useRef(null);
   const [speakReplies, setSpeakReplies] = useState(true);
   const [voiceChoice, setVoiceChoice] = useState("female");
   const [availableVoices, setAvailableVoices] = useState([]);
@@ -817,7 +877,7 @@ function ChatApp({ user }) {
   }
 
   async function sendMessage(override) {
-    if (recogRef.current && listening) { recogRef.current.onresult = null; recogRef.current.stop(); }
+    stopListening(true);
     focusInput();
     const thisChat = chatId;
     const attached = typeof override === "string" ? [] : files;
@@ -932,6 +992,8 @@ function ChatApp({ user }) {
     }
   }
 
+  sendRef.current = sendMessage;
+
   function handleKeyPress(e) {
     // Enter sends, Shift+Enter makes a new line (web)
     if (Platform.OS === "web" && e.nativeEvent.key === "Enter" && !e.nativeEvent.shiftKey) {
@@ -951,7 +1013,7 @@ function ChatApp({ user }) {
       setChats(prev => {
         const c = prev.find(x => x.id === id);
         if (!c || c.renamed) return prev; // never overwrite a name the user chose
-        return prev.map(x => (x.id === id ? { ...x, title, titled: true } : x));
+        return prev.map(x => (x.id === id ? { ...x, title, titled: true, updatedAt: Date.now() } : x));
       });
       setTimeout(() => pushChat(id), 300);
     } catch (e) {}
@@ -1044,25 +1106,79 @@ function ChatApp({ user }) {
       setSpeakReplies(next);
     }
 
+    function stopListening(discard) {
+      manualStopRef.current = true;
+      const r = recogRef.current;
+      if (r) {
+        if (discard) r.onresult = null;
+        try { r.stop(); } catch (e) {}
+      }
+      setListening(false);
+    }
+
     function toggleListening() {
       if (!SpeechRec || busy) return;
-      if (listening && recogRef.current) { recogRef.current.stop(); return; }
+      if (listening) { stopListening(false); return; }
       Speech.stop();
       const rec = new SpeechRec();
-      rec.lang = "en-US";
+      rec.lang = VOICE_LANG;
       rec.interimResults = true;
       rec.continuous = true;
-      const base = input ? input.trimEnd() + " " : "";
+      manualStopRef.current = false;
+      baseRef.current = textRef.current;
+      segsRef.current = [];
+
+      const render = interim => {
+        const raw = [...segsRef.current, interim].filter(Boolean).join(" ");
+        const out = baseRef.current + formatSpoken(raw, baseRef.current);
+        textRef.current = out;
+        setInput(out);
+      };
+
       rec.onresult = e => {
-        let t = "";
-        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-        setInput(base + t);
+        let interim = "";
+        let action = null;
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          const t = res[0].transcript;
+          if (!res.isFinal) { interim += t; continue; }
+          let seg = t.trim();
+          for (const [re, name] of ACTIONS) {
+            if (re.test(seg)) { seg = seg.replace(re, "").trim(); action = name; break; }
+          }
+          if (action === "undo") { if (!seg) segsRef.current.pop(); seg = ""; }
+          if (seg) segsRef.current.push(seg);
+        }
+        if (action === "clear") { baseRef.current = ""; segsRef.current = []; interim = ""; }
+        render(interim);
+        if (action === "stop") stopListening(false);
+        if (action === "send") {
+          stopListening(true);
+          setTimeout(() => sendRef.current && sendRef.current(), 150);
+        }
       };
+
       rec.onerror = ev => {
+        if (ev.error === "no-speech" || ev.error === "aborted") return;
+        manualStopRef.current = true;
         setListening(false);
-        if (ev.error === "not-allowed") setFileError("Microphone access was blocked. Allow it in your browser's address bar.");
+        setFileError(
+          ev.error === "not-allowed" || ev.error === "service-not-allowed"
+            ? "Microphone access was blocked. Allow it in your browser's address bar."
+            : `Voice input stopped (${ev.error}). Check your internet connection.`
+        );
       };
-      rec.onend = () => { setListening(false); focusInput(); };
+
+      rec.onend = () => {
+        if (!manualStopRef.current) { // the browser ends it after a pause, so keep going
+          baseRef.current = textRef.current; // also picks up anything you typed meanwhile
+          segsRef.current = [];
+          try { rec.start(); return; } catch (e) {}
+        }
+        setListening(false);
+        focusInput();
+      };
+
       recogRef.current = rec;
       try { rec.start(); setListening(true); } catch (e) { setListening(false); }
     }
@@ -1239,8 +1355,8 @@ function ChatApp({ user }) {
             style={styles.input}
             ref={inputRef}
             value={input}
-            onChangeText={setInput}
-            placeholder={isWide ? "Ask ZENTRIX AI anything... (paste images with Ctrl+V)" : "Ask ZENTRIX AI..."}
+            onChangeText={v => { if (listening) stopListening(true); setInput(v); }}
+            placeholder={listening ? 'Listening... say "comma", "full stop", "new line" or "send message"' : (isWide ? "Ask ZENTRIX AI anything... (paste images with Ctrl+V)" : "Ask ZENTRIX AI...")}
             placeholderTextColor="#7893AB"
             multiline
             numberOfLines={1}
