@@ -408,6 +408,10 @@ function ChatApp({ user }) {
   const [showHistory, setShowHistory] = useState(() => width >= 800);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const recogRef = useRef(null);
+  const SpeechRec = Platform.OS === "web" && typeof window !== "undefined"
+    ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
   const [speakReplies, setSpeakReplies] = useState(true);
   const [voiceChoice, setVoiceChoice] = useState("female");
   const [availableVoices, setAvailableVoices] = useState([]);
@@ -632,10 +636,13 @@ function ChatApp({ user }) {
     const firstUser = messages.find(m => m.role === "user");
     const title = (firstUser ? (firstUser.auto && firstUser.fileNames && firstUser.fileNames.length ? "📎 " + firstUser.fileNames.join(", ") : firstUser.content) : "New chat").replace(/\s+/g, " ").slice(0, 60);
     const updatedAt = Date.now();
-    setChats(prev => [
-      { id: chatId, title: keepTitle(prev, chatId, title), renamed: isRenamed(prev, chatId), updatedAt, messages },
-      ...prev.filter(c => c.id !== chatId)
-    ]);
+    setChats(prev => {
+      const existing = prev.find(c => c.id === chatId);
+      return [
+        { id: chatId, title: existing ? existing.title : title, renamed: !!(existing && existing.renamed), updatedAt, messages },
+        ...prev.filter(c => c.id !== chatId)
+      ];
+    });
     clearTimeout(pushTimers.current[chatId]);
     pushTimers.current[chatId] = setTimeout(() => pushChat(chatId), 800);
   }, [messages]);
@@ -810,6 +817,7 @@ function ChatApp({ user }) {
   }
 
   async function sendMessage(override) {
+    if (recogRef.current && listening) { recogRef.current.onresult = null; recogRef.current.stop(); }
     focusInput();
     const thisChat = chatId;
     const attached = typeof override === "string" ? [] : files;
@@ -883,6 +891,8 @@ function ChatApp({ user }) {
         sources: Array.isArray(data.sources) ? data.sources : [],
         files: Array.isArray(data.files) ? data.files : []
       });
+      const userCount = next.filter(m => m.role === "user" && !m.auto).length;
+      if (userCount === 1 && !data.truncated) autoTitle(thisChat, text, reply);
       if (speakRef.current && !stoppedRef.current) {
         const preferred = availableVoices.find(v => {
           const label = `${v.name || ""} ${v.identifier || ""}`.toLowerCase();
@@ -932,6 +942,19 @@ function ChatApp({ user }) {
 
   function startRename(chat) {
     setRenamingId(chat.id);
+  }
+
+  async function autoTitle(id, question, answer) {
+    try {
+      const { title } = await callApi("/api/title", { question, answer });
+      if (!title) return;
+      setChats(prev => {
+        const c = prev.find(x => x.id === id);
+        if (!c || c.renamed) return prev; // never overwrite a name the user chose
+        return prev.map(x => (x.id === id ? { ...x, title, titled: true } : x));
+      });
+      setTimeout(() => pushChat(id), 300);
+    } catch (e) {}
   }
 
   function commitRename(id, text) {
@@ -1019,6 +1042,29 @@ function ChatApp({ user }) {
       speakRef.current = next;
       if (!next) stopSpeaking();
       setSpeakReplies(next);
+    }
+
+    function toggleListening() {
+      if (!SpeechRec || busy) return;
+      if (listening && recogRef.current) { recogRef.current.stop(); return; }
+      Speech.stop();
+      const rec = new SpeechRec();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+      const base = input ? input.trimEnd() + " " : "";
+      rec.onresult = e => {
+        let t = "";
+        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        setInput(base + t);
+      };
+      rec.onerror = ev => {
+        setListening(false);
+        if (ev.error === "not-allowed") setFileError("Microphone access was blocked. Allow it in your browser's address bar.");
+      };
+      rec.onend = () => { setListening(false); focusInput(); };
+      recogRef.current = rec;
+      try { rec.start(); setListening(true); } catch (e) { setListening(false); }
     }
 
   const renderMessage = ({ item }) => {
@@ -1201,6 +1247,11 @@ function ChatApp({ user }) {
             maxLength={4000}
             onKeyPress={handleKeyPress}
           />
+          {SpeechRec && (
+            <TouchableOpacity style={[styles.attachBtn, listening && styles.micOn]} onPress={toggleListening} disabled={busy}>
+              {listening ? <Square size={16} color="#FF8A8A" strokeWidth={2.2} /> : <Mic size={18} color="#9BDFFF" strokeWidth={2.2} />}
+            </TouchableOpacity>
+          )}
           {busy ? (
             <TouchableOpacity style={styles.send} onPress={stopGenerating}>
               <Text style={styles.sendText}>■</Text>
@@ -1323,7 +1374,8 @@ export default function Root() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#050B16" },
-    cloudError: { color: "#FF8A8A", fontSize: 11, textAlign: "center", paddingVertical: 4 },
+  cloudError: { color: "#FF8A8A", fontSize: 11, textAlign: "center", paddingVertical: 4 },
+  micOn: { backgroundColor: "#3A1620", borderRadius: 12 },
   toBottom: { position: "absolute", bottom: 10, left: "50%", marginLeft: -20, width: 40, height: 40, borderRadius: 20, backgroundColor: "#0D3150", borderWidth: 1, borderColor: "#32B8FF", alignItems: "center", justifyContent: "center" },
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 10, paddingBottom: 8, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: "#123A5A" },

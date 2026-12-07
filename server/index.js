@@ -444,9 +444,43 @@ function keyOk(given) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function guard(req, res, next) {
+async function dbHit(userId, bucket) {
+  const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/hit_limit`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
+    },
+    body: JSON.stringify({ p_user: userId, p_bucket: bucket }),
+    signal: AbortSignal.timeout(4000)
+  });
+  if (!r.ok) throw new Error(`limit check ${r.status}`);
+  return Number(await r.json());
+}
+
+async function guard(req, res, next) {
   if (ACCESS_KEY && !keyOk(req.headers["x-access-key"])) {
     return res.status(401).json({ error: "This app is not authorized to use the server." });
+  }
+  // signed-in users are limited by account, everyone else by IP (memory, as before)
+  if (req.user && req.user.id && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const nowMin = Math.floor(Date.now() / 60000);
+      const day = new Date().toISOString().slice(0, 10);
+      const perMin = await dbHit(req.user.id, `min:${nowMin}`);
+      if (perMin > RATE_PER_MIN) {
+        res.setHeader("Retry-After", "30");
+        return res.status(429).json({ error: "You are sending messages too quickly. Please wait a moment and try again." });
+      }
+      const perDay = await dbHit(req.user.id, `day:${day}`);
+      if (perDay > RATE_PER_DAY) {
+        return res.status(429).json({ error: "Daily message limit reached. Please come back tomorrow." });
+      }
+      return next();
+    } catch (e) {
+      console.error("Rate limit store failed, using memory fallback:", e.message);
+    }
   }
   const ip = clientIp(req);
   const now = Date.now();
@@ -523,6 +557,24 @@ async function requireUser(req, res, next) {
 }
 
 require("./account")(app, { requireUser, guard });
+
+app.post("/api/title", requireUser, guard, async (req, res) => {
+  try {
+    requestClock.enterWith({ start: Date.now() });
+    const q = String((req.body || {}).question || "").slice(0, 600);
+    const a = String((req.body || {}).answer || "").slice(0, 600);
+    if (!q) return res.status(400).json({ error: "question required" });
+    const completion = await askWithFallback([
+      { role: "system", content: "Write a short title (2 to 5 words) for this chat. Reply with only the title: no quotes, no punctuation at the end, no emoji." },
+      { role: "user", content: `User: ${q}\n\nAssistant: ${a}` }
+    ], undefined, 30);
+    let title = (completion.choices?.[0]?.message?.content || "")
+      .replace(/["'`*#\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 50);
+    res.json({ title });
+  } catch (e) {
+    res.status(500).json({ error: "no title" });
+  }
+});
 
 app.post(["/chat", "/api/chat"], requireUser, guard, async (req, res) => {
   try {

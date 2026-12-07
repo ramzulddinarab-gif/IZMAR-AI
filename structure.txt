@@ -5,15 +5,20 @@ C:.
 |   App.js
 |   app.json
 |   AuthScreen.js
+|   CodeBlock.js
+|   DocPanel.js
+|   docs.js
 |   eas.json
 |   FeedbackScreen.js
+|   GoogleButton.js
 |   package-lock.json
 |   package.json
-|   ramzi ai supabase smtp password.txt
+|   ProfileScreen.js
 |   README.md
 |   structure.txt
 |   supabase.js
 |   vercel.json
+|   webStyles.js
 |   
 +---.expo
 |       devices.json
@@ -22,6 +27,7 @@ C:.
 +---api
 |       [...path].js
 |       
++---app
 +---assets
 |       favicon.png
 |       logo.jpeg
@@ -10780,6 +10786,98 @@ C:.
 |   |           dnssd-advertise.mjs
 |   |           dnssd-advertise.mjs.map
 |   |           
+|   +---docx
+|   |   |   LICENSE
+|   |   |   package.json
+|   |   |   README.md
+|   |   |   
+|   |   +---dist
+|   |   |       bibliography.cjs
+|   |   |       bibliography.d.cts
+|   |   |       bibliography.d.ts
+|   |   |       bibliography.iife.js
+|   |   |       bibliography.mjs
+|   |   |       bibliography.umd.cjs
+|   |   |       charts.cjs
+|   |   |       charts.d.cts
+|   |   |       charts.d.ts
+|   |   |       charts.iife.js
+|   |   |       charts.mjs
+|   |   |       charts.umd.cjs
+|   |   |       embedded-files.cjs
+|   |   |       embedded-files.d.cts
+|   |   |       embedded-files.d.ts
+|   |   |       embedded-files.iife.js
+|   |   |       embedded-files.mjs
+|   |   |       embedded-files.umd.cjs
+|   |   |       html.cjs
+|   |   |       html.d.cts
+|   |   |       html.d.ts
+|   |   |       html.iife.js
+|   |   |       html.mjs
+|   |   |       html.umd.cjs
+|   |   |       index.cjs
+|   |   |       index.d.cts
+|   |   |       index.d.ts
+|   |   |       index.iife.js
+|   |   |       index.mjs
+|   |   |       index.umd.cjs
+|   |   |       layout.cjs
+|   |   |       layout.d.cts
+|   |   |       layout.d.ts
+|   |   |       layout.iife.js
+|   |   |       layout.mjs
+|   |   |       layout.umd.cjs
+|   |   |       macros.cjs
+|   |   |       macros.d.cts
+|   |   |       macros.d.ts
+|   |   |       macros.iife.js
+|   |   |       macros.mjs
+|   |   |       macros.umd.cjs
+|   |   |       math.cjs
+|   |   |       math.d.cts
+|   |   |       math.d.ts
+|   |   |       math.iife.js
+|   |   |       math.mjs
+|   |   |       math.umd.cjs
+|   |   |       shapes.cjs
+|   |   |       shapes.d.cts
+|   |   |       shapes.d.ts
+|   |   |       shapes.iife.js
+|   |   |       shapes.mjs
+|   |   |       shapes.umd.cjs
+|   |   |       watermarks.cjs
+|   |   |       watermarks.d.cts
+|   |   |       watermarks.d.ts
+|   |   |       watermarks.iife.js
+|   |   |       watermarks.mjs
+|   |   |       watermarks.umd.cjs
+|   |   |       
+|   |   \---node_modules
+|   |       +---.bin
+|   |       |       nanoid
+|   |       |       nanoid.cmd
+|   |       |       nanoid.ps1
+|   |       |       
+|   |       \---nanoid
+|   |           |   index.browser.js
+|   |           |   index.d.ts
+|   |           |   index.js
+|   |           |   LICENSE
+|   |           |   nanoid.js
+|   |           |   package.json
+|   |           |   README.md
+|   |           |   
+|   |           +---bin
+|   |           |       nanoid.js
+|   |           |       
+|   |           +---non-secure
+|   |           |       index.d.ts
+|   |           |       index.js
+|   |           |       
+|   |           \---url-alphabet
+|   |                   index.js
+|   |                   
 |   +---dom-serializer
 |   |   |   LICENSE
 |   |   |   package.json
@@ -17819,6 +17917,31 @@ C:.
 |   |           minifetch.js.map
 |   |           minifetch.mjs
 |   |           minifetch.mjs.map
+|   |           
+|   +---fflate
+|   |   |   CHANGELOG.md
+|   |   |   LICENSE
+|   |   |   package.json
+|   |   |   README.md
+|   |   |   
+|   |   +---esm
+|   |   |       browser.d.ts
+|   |   |       browser.js
+|   |   |       index.d.mts
+|   |   |       index.mjs
+|   |   |       
+|   |   +---lib
+|   |   |       browser.cjs
+|   |   |       browser.d.cts
+|   |   |       index.cjs
+|   |   |       index.d.ts
+|   |   |       node-worker.cjs
+|   |   |       node.cjs
+|   |   |       node.d.cts
+|   |   |       worker.cjs
+|   |   |       
+|   |   \---umd
+|   |           index.js
 |   |           
 |   +---fill-range
 |   |       index.js
@@ -50493,6 +50616,7 @@ C:.
 \---server
     |   .env
     |   .env.example
+    |   account.js
     |   index.js
     |   package-lock.json
     |   package.json
@@ -51607,6 +51731,260 @@ C:.
         |           index.js
         |           index.mjs
         |           
+        +---nodemailer
+        |   |   CHANGELOG.md
+        |   |   LICENSE
+        |   |   package.json
+        |   |   README.md
+        |   |   SECURITY.md
+        |   |   SECURITY.txt
+        |   |   
+        |   \---dist
+        |       +---cjs
+        |       |   |   errors.d.ts
+        |       |   |   errors.js
+        |       |   |   nodemailer.d.ts
+        |       |   |   nodemailer.js
+        |       |   |   package-info.d.ts
+        |       |   |   package-info.js
+        |       |   |   package.json
+        |       |   |   
+        |       |   +---addressparser
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---base64
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---dkim
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       message-parser.d.ts
+        |       |   |       message-parser.js
+        |       |   |       relaxed-body.d.ts
+        |       |   |       relaxed-body.js
+        |       |   |       sign.d.ts
+        |       |   |       sign.js
+        |       |   |       
+        |       |   +---fetch
+        |       |   |       cookies.d.ts
+        |       |   |       cookies.js
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---json-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---mail-composer
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---mailer
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       mail-message.d.ts
+        |       |   |       mail-message.js
+        |       |   |       
+        |       |   +---mime-funcs
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       mime-types.d.ts
+        |       |   |       mime-types.js
+        |       |   |       
+        |       |   +---mime-node
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       last-newline.d.ts
+        |       |   |       last-newline.js
+        |       |   |       le-unix.d.ts
+        |       |   |       le-unix.js
+        |       |   |       le-windows.d.ts
+        |       |   |       le-windows.js
+        |       |   |       
+        |       |   +---punycode
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---qp
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---sendmail-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---ses-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---shared
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       objects.d.ts
+        |       |   |       objects.js
+        |       |   |       url.d.ts
+        |       |   |       url.js
+        |       |   |       
+        |       |   +---smtp-connection
+        |       |   |       data-stream.d.ts
+        |       |   |       data-stream.js
+        |       |   |       http-proxy-client.d.ts
+        |       |   |       http-proxy-client.js
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       server-message-id.d.ts
+        |       |   |       server-message-id.js
+        |       |   |       
+        |       |   +---smtp-pool
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       pool-resource.d.ts
+        |       |   |       pool-resource.js
+        |       |   |       
+        |       |   +---smtp-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---stream-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---well-known
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       services.d.ts
+        |       |   |       services.js
+        |       |   |       
+        |       |   \---xoauth2
+        |       |           index.d.ts
+        |       |           index.js
+        |       |           
+        |       +---esm
+        |       |   |   errors.d.ts
+        |       |   |   errors.js
+        |       |   |   nodemailer.d.ts
+        |       |   |   nodemailer.js
+        |       |   |   package-info.d.ts
+        |       |   |   package-info.js
+        |       |   |   package.json
+        |       |   |   
+        |       |   +---addressparser
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---base64
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---dkim
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       message-parser.d.ts
+        |       |   |       message-parser.js
+        |       |   |       relaxed-body.d.ts
+        |       |   |       relaxed-body.js
+        |       |   |       sign.d.ts
+        |       |   |       sign.js
+        |       |   |       
+        |       |   +---fetch
+        |       |   |       cookies.d.ts
+        |       |   |       cookies.js
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---json-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---mail-composer
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---mailer
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       mail-message.d.ts
+        |       |   |       mail-message.js
+        |       |   |       
+        |       |   +---mime-funcs
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       mime-types.d.ts
+        |       |   |       mime-types.js
+        |       |   |       
+        |       |   +---mime-node
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       last-newline.d.ts
+        |       |   |       last-newline.js
+        |       |   |       le-unix.d.ts
+        |       |   |       le-unix.js
+        |       |   |       le-windows.d.ts
+        |       |   |       le-windows.js
+        |       |   |       
+        |       |   +---punycode
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---qp
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---sendmail-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---ses-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---shared
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       objects.d.ts
+        |       |   |       objects.js
+        |       |   |       url.d.ts
+        |       |   |       url.js
+        |       |   |       
+        |       |   +---smtp-connection
+        |       |   |       data-stream.d.ts
+        |       |   |       data-stream.js
+        |       |   |       http-proxy-client.d.ts
+        |       |   |       http-proxy-client.js
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       server-message-id.d.ts
+        |       |   |       server-message-id.js
+        |       |   |       
+        |       |   +---smtp-pool
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       pool-resource.d.ts
+        |       |   |       pool-resource.js
+        |       |   |       
+        |       |   +---smtp-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---stream-transport
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       
+        |       |   +---well-known
+        |       |   |       index.d.ts
+        |       |   |       index.js
+        |       |   |       services.d.ts
+        |       |   |       services.js
+        |       |   |       
+        |       |   \---xoauth2
+        |       |           index.d.ts
+        |       |           index.js
+        |       |           
+        |       \---well-known
+        |               services.json
+        |               
         +---object-assign
         |       index.js
         |       license
