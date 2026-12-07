@@ -1385,26 +1385,26 @@ function ChatApp({ user }) {
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <View style={styles.header}>
+        <View style={[styles.header, !isWide && styles.headerNarrow]}>
           <Image source={require("./assets/z-icon.png")} style={styles.logo} resizeMode="cover" />
           <View style={styles.titleBox}>
-            <Text style={styles.title}>ZENTRIX <Text style={styles.titleAccent}>AI</Text></Text>
-            <Text style={styles.subtitle}>BEYOND INTELLIGENCE. BEYOND LIMITS.</Text>
+            <Text style={[styles.title, !isWide && styles.titleNarrow]} numberOfLines={1}>ZENTRIX <Text style={styles.titleAccent}>AI</Text></Text>
+            {isWide ? <Text style={styles.subtitle}>BEYOND INTELLIGENCE. BEYOND LIMITS.</Text> : null}
           </View>
           <TouchableOpacity style={[styles.headerBtn, busy && styles.dim]} onPress={newChat} disabled={busy}>
-            <Text style={styles.headerBtnText}>＋ New</Text>
+            {isWide ? <Text style={styles.headerBtnText}>＋ New</Text> : <Plus size={14} color="#9BDFFF" strokeWidth={2.2} />}
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerBtn, showHistory && !showFeedback && styles.headerBtnActive]}
             onPress={() => { setShowFeedback(false); setShowProfile(false); setShowHistory(v => !v); }}
           >
-            <Text style={styles.headerBtnText}>History</Text>
+            {isWide ? <Text style={styles.headerBtnText}>History</Text> : <History size={14} color="#9BDFFF" strokeWidth={2.2} />}
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerBtn, showFeedback && styles.headerBtnActive]}
             onPress={() => { setShowProfile(false); setShowFeedback(v => !v); }}
           >
-            <Text style={styles.headerBtnText}>{isWide ? "Feedback" : "Feedback"}</Text>
+            {isWide ? <Text style={styles.headerBtnText}>Feedback</Text> : <MessageSquare size={14} color="#9BDFFF" strokeWidth={2.2} />}
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerBtn, showProfile && styles.headerBtnActive]}
@@ -1496,7 +1496,9 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 10, paddingBottom: 8, paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: "#123A5A" },
   logo: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: "#28B8FF" },
-  titleBox: { flex: 1 },
+  titleBox: { flex: 1, minWidth: 0 },
+  headerNarrow: { gap: 6, paddingHorizontal: 10 },
+  titleNarrow: { fontSize: 15, letterSpacing: 1 },
   title: { color: "#E9F8FF", fontSize: 18, fontWeight: "800", letterSpacing: 2 },
   titleAccent: { color: "#32B8FF" },
   subtitle: { color: "#55BFFF", fontSize: 8, letterSpacing: 1.2, marginTop: 2 },
