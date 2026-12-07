@@ -6,7 +6,7 @@ import {
 import * as Speech from "expo-speech";
 import { Pencil } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare, ArrowDown, LogOut, User } from "lucide-react-native";
+import { Copy, Check, Volume2, VolumeX, Square, Plus, History, Mic, SendHorizontal, X, Paperclip, Trash2, ThumbsUp, ThumbsDown, MessageSquare, ArrowDown, LogOut, User, Venus, Mars } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
@@ -1214,14 +1214,14 @@ function ChatApp({ user }) {
           {!mine && item.id !== "welcome" && (
             <IconButton
               icon={speakingId === item.id ? Square : Volume2}
-              label={speakingId === item.id ? "Stop" : "Listen"}
+              label={isWide ? (speakingId === item.id ? "Stop" : "Listen") : undefined}
               onPress={() => (speakingId === item.id ? stopSpeaking() : speakMessage(item))}
             />
           )}
           {item.id !== "welcome" && (
             <IconButton
               icon={copiedId === item.id ? Check : Copy}
-              label={copiedId === item.id ? "Copied" : "Copy"}
+              label={isWide ? (copiedId === item.id ? "Copied" : "Copy") : undefined}
               onPress={() => copyMessage(item)}
             />
           )}
@@ -1229,7 +1229,7 @@ function ChatApp({ user }) {
             <>
               <IconButton icon={ThumbsUp} onPress={() => rateMessage(item.id, "up")} active={item.rating === "up"} />
               <IconButton icon={ThumbsDown} onPress={() => rateMessage(item.id, "down")} active={item.rating === "down"} />
-              <IconButton icon={MessageSquare} label="Feedback" onPress={() => setCommentFor(item.id)} active={!!item.comment} />
+              <IconButton icon={MessageSquare} label={isWide ? "Feedback" : undefined} onPress={() => setCommentFor(item.id)} active={!!item.comment} />
             </>
           )}
         </View>
@@ -1323,13 +1323,31 @@ function ChatApp({ user }) {
 
         <View style={styles.controls}>
           <TouchableOpacity style={[styles.voiceButton, speakReplies && styles.voiceActive]} onPress={toggleVoice}>
-            <Text style={styles.voiceButtonText}>{speakReplies ? "🔊 Voice ON" : "🔇 Voice OFF"}</Text>
+            {isWide ? (
+              <Text style={styles.voiceButtonText}>{speakReplies ? "🔊 Voice ON" : "🔇 Voice OFF"}</Text>
+            ) : (
+              <View style={styles.voiceInner}>
+                {speakReplies
+                  ? <Volume2 size={14} color="#9BDFFF" strokeWidth={2.2} />
+                  : <VolumeX size={14} color="#9BDFFF" strokeWidth={2.2} />}
+                <Text style={styles.voiceButtonText}>{speakReplies ? "Voice ON" : "Voice OFF"}</Text>
+              </View>
+            )}
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.voiceButton}
             onPress={() => setVoiceChoice(v => (v === "female" ? "male" : "female"))}
           >
-            <Text style={styles.voiceButtonText}>🎙 {voiceChoice === "female" ? "Female" : "Male"}</Text>
+            {isWide ? (
+              <Text style={styles.voiceButtonText}>🎙 {voiceChoice === "female" ? "Female" : "Male"}</Text>
+            ) : (
+              <View style={styles.voiceInner}>
+                {voiceChoice === "female"
+                  ? <Venus size={14} color="#9BDFFF" strokeWidth={2.2} />
+                  : <Mars size={14} color="#9BDFFF" strokeWidth={2.2} />}
+                <Text style={styles.voiceButtonText}>{voiceChoice === "female" ? "Female" : "Male"}</Text>
+              </View>
+            )}
           </TouchableOpacity>
         </View>
 
@@ -1519,6 +1537,7 @@ const styles = StyleSheet.create({
   controls: { flexDirection: "row", gap: 8, paddingVertical: 5 },
   voiceButton: { borderColor: "#1D5A80", borderWidth: 1, borderRadius: 16, paddingVertical: 5, paddingHorizontal: 11 },
   voiceActive: { backgroundColor: "#0D3150" },
+  voiceInner: { flexDirection: "row", alignItems: "center", gap: 6 },
   voiceButtonText: { color: "#9BDFFF", fontSize: 11, fontWeight: "600" },
   composer: { flexDirection: "row", alignItems: "center", backgroundColor: "#0D1A29", borderWidth: 1, borderColor: "#1B5278", borderRadius: 16, paddingLeft: 12, paddingRight: 5, paddingVertical: 3 },
   input: {
