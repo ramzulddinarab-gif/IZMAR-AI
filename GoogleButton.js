@@ -13,6 +13,19 @@ export default function GoogleButton({ label = "Continue with Google", onError }
     setBusy(true);
     if (onError) onError("");
     try {
+      if (Platform.OS === "web" && window.desktop) {
+        // Desktop app: sign in through the normal browser
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: "http://127.0.0.1:54321/callback", skipBrowserRedirect: true }
+        });
+        if (error) throw error;
+        const tokens = await window.desktop.googleSignIn(data.url);
+        const { error: sessionError } = await supabase.auth.setSession(tokens);
+        if (sessionError) throw sessionError;
+        setBusy(false);
+        return;
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: Platform.OS === "web" ? { redirectTo: window.location.origin } : {}
