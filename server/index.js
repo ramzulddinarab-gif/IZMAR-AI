@@ -562,6 +562,23 @@ async function requireUser(req, res, next) {
 
 require("./account")(app, { requireUser, guard });
 
+app.post("/api/agent", requireUser, guard, async (req, res) => {
+  const { messages, tools, max_tokens } = req.body || {};
+  if (!Array.isArray(messages) || messages.length > 60) return res.status(400).json({ error: "messages required" });
+  let lastError = "no reply";
+  for (const model of [process.env.OPENROUTER_AGENT_MODEL || PRIMARY_MODEL, FALLBACK_MODEL]) {
+    try {
+      const c = await client.chat.completions.create(
+        { model, messages, max_tokens: Math.min(Number(max_tokens) || 1500, 4000), ...(Array.isArray(tools) && tools.length ? { tools } : {}), reasoning: { effort: "low" } },
+        { timeout: 25000 }
+      );
+      const m = c.choices?.[0]?.message;
+      if (m && (m.tool_calls?.length || m.content?.trim())) return res.json({ content: m.content, tool_calls: m.tool_calls });
+    } catch (e) { lastError = e.message; console.error("Agent failed:", model, e.message); }
+  }
+  res.status(502).json({ error: lastError });
+});
+
 app.post("/api/title", requireUser, guard, async (req, res) => {
   try {
     requestClock.enterWith({ start: Date.now() });
