@@ -234,11 +234,22 @@ async function tavilySearch(query, topic) {
 async function webSearch(query, topic, sink = []) {
   try {
     searchCount++;
-    let items = await tavilySearch(topic === "news" ? `${query} latest update` : query, topic);
-    if (items.length < 3 && topic === "news") {
-      const more = await tavilySearch(query, "general");
-      items = [...items, ...more.filter(m => !items.some(i => i.url === m.url))];
+    // Try several ways until there are enough results
+    const plain = query.replace(/^\s*((please|can you|could you|tell me|search( for)?|look ?up)\s+)+/i, "").replace(/\?+$/, "");
+    const tries = [
+      [topic === "news" ? `${plain} latest update` : plain, topic],
+      [plain, topic === "news" ? "general" : "news"],
+      [`${plain} ${new Date().getFullYear()}`, "general"]
+    ];
+    let items = [];
+    for (const [q, t] of tries) {
+      try {
+        const more = await tavilySearch(q, t);
+        items.push(...more.filter(m => !items.some(i => i.url === m.url)));
+      } catch (e) { console.error("Search attempt failed:", e.message); }
+      if (items.length >= 4 || msUsed() > 20000) break;
     }
+    items = items.slice(0, 6);
     if (!items.length) return "";
     sink.push(...items);
     console.log(`Web search used (${topic}, ${items.length} results) for: ${query.slice(0, 80)}`);
@@ -335,16 +346,21 @@ const FOLLOWUP_WORDS = /\b(continue|go on|keep going|carry on|proceed|next part|
 const NEEDS_SEARCH = /\b(who|what|when|where|which|how (much|many|old|long|far)|search|look ?up|find out|google|latest|news|price|weather|score|schedule|release|version|review|compare|current|currently|today|tonight|yesterday|now|recent|recently|this (week|month|year))\b/i;
 const FOLLOWUP_START = /^\s*(and|but|so|then|also|what about|how about|according to|in|for|about|i mean|i meant|no|not|the one in|dig|tell me more|more|elaborate|continue|go on)\b/i;
 
+const NO_SEARCH = /^(write|translate|rewrite|proofread|fix|debug|calculate|solve|code|compose|draft|brainstorm|imagine|paraphrase|summari[sz]e|format)\b|^[\d\s()+\-*\/^.=%x]+\??$|\b(my|this|that|the) (file|code|essay|document|image|photo|attachment)\b|^(who are you|what can you do|how are you|what('|’| i)?s your name)\b/i;
+const ASKS = /\?$|^(who|what|when|where|which|why|how|has|have|had|is|are|was|were|did|does|do|will|can|any|tell me|check|search|look ?up|find)\b/i;
+
 // True when the message does not need a web search
 function skipWebSearch(message, history) {
-  if (NEWSY.test(message)) return false;
-  const words = message.trim().split(/\s+/).length;
-  const isFollow = FOLLOWUP_WORDS.test(message) || (FOLLOWUP_START.test(message) && words <= 6) || (words <= 2 && history.length > 0);
-  if (words <= 12 && isFollow) {
+  const text = message.trim().replace(/^((please|can you|could you|will you)\s+)+/i, "");
+  if (NEWSY.test(text)) return false;
+  if (SKIP_SEARCH.test(text) || NO_SEARCH.test(text)) return true;
+  const words = text.split(/\s+/).length;
+  const isFollow = history.length && words <= 6 && (words <= 2 || FOLLOWUP_WORDS.test(text) || FOLLOWUP_START.test(text));
+  if (isFollow) {
     const real = [...history].reverse().find(m => m.role === "user" && !FOLLOWUP_WORDS.test(m.content) && !FOLLOWUP_START.test(m.content));
-    return !real || SKIP_SEARCH.test(real.content) || !NEEDS_SEARCH.test(real.content);
+    return !real || SKIP_SEARCH.test(real.content) || NO_SEARCH.test(real.content);
   }
-  return !NEEDS_SEARCH.test(message);
+  return !(ASKS.test(text) || words <= 6);
 }
 
 const CONTINUE_ASK = /\b(continue|go on|keep going|carry on|proceed)\b/i;
@@ -634,7 +650,7 @@ app.post(["/chat", "/api/chat"], requireUser, guard, async (req, res) => {
       const messages = [
         { role: "system", content: SYSTEM_PROMPT + `
 
-        Current date and time: ${new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })}. When asked about the date or time, trust this over your training data. You have no tools: never output tool calls, JSON, XML tags or search requests, because searches are done for you before you answer. If web search results appear below the user's message, they are newer than your training data. Use them for current facts, prefer the most recent articles, mention the source site names, and never say you lack internet access when results are provided. If the results disagree with each other, say so. Your training data ends before many recent events, so surprising news can be real: never call reports satire, fake or fabricated just because they sound unusual or you do not recognize them. Give the most weight to established news outlets and official company or government sources, give little weight to social media, forums, crypto blogs and sidebar headlines, and say clearly what is confirmed, what is only reported, and what you could not verify. The app displays simple formatting, so use it when it helps, and keep casual chat and short answers in plain sentences with no headings or lists. For long writing such as essays, reports, guides and stories, start with a title on its own line beginning with a single hash and a space, give each section a title on its own line beginning with two hashes and a space, and use three hashes for sub-sections. Choose the list style that fits the content: numbered items (1. 2. 3.) for steps, rankings and sequences, lettered items (a. b. c.) for options or sub-points, roman numerals (i. ii. iii.) for formal outlines and academic or legal points, and plain dashes (- ) for unordered items. Nest a list by indenting the inner items with two spaces. Put key terms in bold using double asterisks, sparingly. Put code in fenced code blocks (a line of three backticks with the language name, then the code, then a line of three backticks) and wrap short code or file names in single backticks. Use a line starting with a greater-than sign for quotes and a line of three dashes to divide major parts. Never use tables or HTML tags such as <br>. Start with a direct answer in one or two sentences. Check the dates on the articles: if a newer article shows a reversal or later development (for example someone resigned and was then reinstated), describe the current situation first and the earlier history second. Distinguish between the date an event happened and the date an article was published, and if the event date is unclear, say so instead of guessing. Only when web search results were provided below the user's message, end with the date of the newest source you used, and if the newest source is more than a few days old, say that newer developments may exist. If no search results were provided, never mention sources or source dates. If a term or acronym has more than one meaning and the search results show different ones, briefly mention the two or three most likely meanings instead of picking one. Never use footnote markers like [^1]; name the source site in the sentence instead. When the user asks you to create, write, draft or generate a document or file (for example a report, essay, letter, CV or resume, cover letter, contract, proposal, lesson plan, meeting minutes, README or any text file), and also when your answer is clearly a substantial standalone piece the user will want to keep or send, put the whole document between a line containing only [[DOC: Title Of Document]] and a line containing only [[/DOC]]. Write one short sentence before the opening marker and one short sentence after the closing marker, both outside the document. Inside the markers follow the long-writing formatting rules (title with one hash, sections with two). Never put the markers inside a code block, and never use them for short answers, normal chat, explanations or code. Code goes in normal fenced code blocks.` },
+        Current date and time: ${new Date().toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })}. When asked about the date or time, trust this over your training data. You have no tools: never output tool calls, JSON, XML tags or search requests, because searches are done for you before you answer. If web search results appear below the user's message, they are newer than your training data. Use them for current facts, prefer the most recent articles, mention the source site names, and never say you lack internet access when results are provided. If the results disagree with each other, say so. Your training data ends before many recent events, so surprising news can be real: never call reports satire, fake or fabricated just because they sound unusual or you do not recognize them. Give the most weight to established news outlets and official company or government sources, give little weight to social media, forums, crypto blogs and sidebar headlines, and say clearly what is confirmed, what is only reported, and what you could not verify. The app displays simple formatting, so use it when it helps, and keep casual chat and short answers in plain sentences with no headings or lists. For long writing such as essays, reports, guides and stories, start with a title on its own line beginning with a single hash and a space, give each section a title on its own line beginning with two hashes and a space, and use three hashes for sub-sections. Choose the list style that fits the content: numbered items (1. 2. 3.) for steps, rankings and sequences, lettered items (a. b. c.) for options or sub-points, roman numerals (i. ii. iii.) for formal outlines and academic or legal points, and plain dashes (- ) for unordered items. Nest a list by indenting the inner items with two spaces. Put key terms in bold using double asterisks, sparingly. Put code in fenced code blocks (a line of three backticks with the language name, then the code, then a line of three backticks) and wrap short code or file names in single backticks. Use a line starting with a greater-than sign for quotes and a line of three dashes to divide major parts. Never use tables or HTML tags such as <br>. Start with a direct answer in one or two sentences. When the user asks how to do something or change files or settings, give numbered steps in order: where to go, what to find, what to add or replace, exact text or commands in code blocks, and what they should see when it works. Check the dates on the articles: if a newer article shows a reversal or later development (for example someone resigned and was then reinstated), describe the current situation first and the earlier history second. Distinguish between the date an event happened and the date an article was published, and if the event date is unclear, say so instead of guessing. Only when web search results were provided below the user's message, end with the date of the newest source you used, and if the newest source is more than a few days old, say that newer developments may exist. If no search results were provided, never mention sources or source dates. If a term or acronym has more than one meaning and the search results show different ones, briefly mention the two or three most likely meanings instead of picking one. Never use footnote markers like [^1]; name the source site in the sentence instead. When the user asks you to create, write, draft or generate a document or file (for example a report, essay, letter, CV or resume, cover letter, contract, proposal, lesson plan, meeting minutes, README or any text file), and also when your answer is clearly a substantial standalone piece the user will want to keep or send, put the whole document between a line containing only [[DOC: Title Of Document]] and a line containing only [[/DOC]]. Write one short sentence before the opening marker and one short sentence after the closing marker, both outside the document. Inside the markers follow the long-writing formatting rules (title with one hash, sections with two). Never put the markers inside a code block, and never use them for short answers, normal chat, explanations or code. Code goes in normal fenced code blocks.` },
         ...safeHistory,
         { role: "user", content: continueText(message, safeHistory) }
         ];
