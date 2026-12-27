@@ -1,0 +1,21 @@
+appId: com.ramzi.zentrix
+productName: ZENTRIX AI
+artifactName: ZENTRIX-Setup-${version}.${ext}
+directories:
+  output: dist
+files:
+  - "**/*"
+  - "!models/**"
+  - "!{dist,srv,lan,z}/**"
+  - "!**/*.{zip,bak,py}"
+  - "!**/.env*"
+  - "!**/*key*.txt"
+extraResources:
+  - from: models
+    to: models
+asarUnpack:
+  - keywords.txt
+  - node_modules/sherpa-onnx*/**
+win:
+  target: nsis
+  icon: icon.ico

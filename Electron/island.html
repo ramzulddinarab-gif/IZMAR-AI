@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8">
+<style>
+  body{margin:0;overflow:hidden;font:14px Segoe UI,sans-serif;color:#e5f3ff}
+  #i{margin:6px;min-height:74px;border-radius:30px;background:#040b16;border:1px solid #1d5a80;
+    display:flex;flex-direction:column;align-items:center;justify-content:center}
+  canvas{width:220px;height:28px}
+  p{margin:4px 0 0;max-width:410px;padding-bottom:6px;text-align:center;line-height:18px;max-height:90px;overflow:hidden;white-space:pre-line;scroll-behavior:smooth}
+</style>
+<div id="i"><canvas width="220" height="28"></canvas><p></p></div>
+<script>
+  const g = document.querySelector('canvas').getContext('2d');
+  const p = document.querySelector('p');
+  let steps = [], since = 0, clock = null, scroller = null;
+  const stop = () => { clearInterval(clock); clearInterval(scroller); clock = scroller = null; steps = []; };
+  const show = (t) => { stop(); p.textContent = t; p.scrollTop = 0; };
+  // Live progress: the last three steps, with a running timer so it never looks stuck
+  const draw = () => { p.textContent = steps.map((s, i) => i < steps.length - 1 ? '· ' + s : `▸ ${s}… ${Math.round((Date.now() - since) / 1000)}s`).join('\n'); p.scrollTop = p.scrollHeight; };
+  island.onStep((t) => { clearInterval(scroller); steps = [...steps.slice(-2), t]; since = Date.now(); clearInterval(clock); clock = setInterval(draw, 1000); draw(); });
+  island.onText(show);
+  const ready = new Promise((r) => { if (speechSynthesis.getVoices().length) r(); else speechSynthesis.onvoiceschanged = r; setTimeout(r, 2000); });
+  island.onSpeak(async (t, id, gender) => {
+    await ready;
+    show(t);
+    speechSynthesis.cancel();
+    if (!t) return island.spoken(id);
+    const u = new SpeechSynthesisUtterance(t);
+    const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'));
+    const names = gender === 'male' ? /david|mark|george|ravi/i : /zira|hazel|susan|heera/i;
+    u.voice = voices.find((v) => names.test(v.name)) || voices[0] || null;
+    // Scroll along with the voice; estimate by time if the voice gives no word positions
+    const follow = (part) => { p.scrollTop = Math.max(0, part * p.scrollHeight - p.clientHeight / 2); };
+    let exact = false; const began = Date.now();
+    u.onboundary = (e) => { exact = true; follow(e.charIndex / t.length); };
+    scroller = setInterval(() => { if (!exact) follow(Math.min(1, (Date.now() - began) / (t.length * 70))); }, 300);
+    u.onend = u.onerror = () => { clearInterval(scroller); island.spoken(id); };
+    speechSynthesis.speak(u);
+  });
+  navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, autoGainControl: false, echoCancellation: true } }).then((mic) => {
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    const node = ctx.createScriptProcessor(2048, 1, 1);
+    ctx.createMediaStreamSource(mic).connect(node);
+    node.connect(ctx.destination);
+    node.onaudioprocess = (e) => {
+      const s = new Float32Array(e.inputBuffer.getChannelData(0));
+      island.audio(s);
+      g.clearRect(0, 0, 220, 28);
+      g.fillStyle = '#29b6ff';
+      for (let b = 0; b < 28; b++) {
+        let peak = 0;
+        for (let j = b * 73; j < (b + 1) * 73; j++) peak = Math.max(peak, Math.abs(s[j]));
+        const h = Math.max(3, Math.min(28, peak * 140));
+        g.fillRect(b * 8, 14 - h / 2, 4, h);
+      }
+    };
+  }).catch((e) => console.log('MIC ERROR: ' + e.message));
+</script>

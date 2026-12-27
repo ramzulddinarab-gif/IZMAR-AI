@@ -10,8 +10,25 @@
   "build": {
     "appId": "com.zentrix.desktop",
     "productName": "ZENTRIX AI",
-    "win": { "icon": "icon.ico" },
-    "electronDist": "node_modules/electron/dist"
+    "win": {
+      "icon": "icon.ico"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "files": [
+      "**/*",
+      "!models/**",
+      "!*.zip"
+    ],
+    "extraResources": [
+      {
+        "from": "models",
+        "to": "models"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/sherpa-onnx*/**",
+      "keywords.txt"
+    ]
   },
   "keywords": [],
   "author": "",
@@ -20,5 +37,9 @@
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "^2.0.4",
+    "sherpa-onnx-win-x64": "^2.0.4"
   }
 }

@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8">
+<style>body{margin:0;overflow:hidden;user-select:none}div{width:34px;height:34px;margin:2px;border-radius:11px;background:#040b16;border:1px solid #32b8ff;display:grid;place-items:center;cursor:pointer;color:#32b8ff}</style>
+<div title="Drag to move, click to open"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div>
+<script>
+  const d = document.querySelector('div'); let from = null, moved = 0;
+  d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); from = [e.screenX, e.screenY]; moved = 0; panel.grab(); };
+  d.onpointermove = (e) => { if (!from) return; const x = e.screenX - from[0], y = e.screenY - from[1]; moved = Math.max(moved, Math.hypot(x, y)); panel.drag(x, y); };
+  d.onpointerup = () => { from = null; if (moved < 5) panel.expand(); else panel.drop(); };
+</script>

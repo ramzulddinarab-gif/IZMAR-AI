@@ -1,0 +1,20 @@
+const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('panel', {
+  run: (text, files) => ipcRenderer.invoke('panel:run', text, files),
+  attach: () => ipcRenderer.invoke('panel:attach'),
+  transcribe: (samples) => ipcRenderer.invoke('panel:transcribe', samples),
+  close: () => ipcRenderer.send('panel:close'),
+  minimize: () => ipcRenderer.send('panel:minimize'),
+  expand: () => ipcRenderer.send('panel:expand'),
+  grab: () => ipcRenderer.send('panel:grab'),
+  drag: (x, y) => ipcRenderer.send('panel:drag', x, y),
+  drop: () => ipcRenderer.send('panel:drop'),
+  shrink: () => ipcRenderer.send('panel:shrink'),
+  stop: () => ipcRenderer.send('panel:stop'),
+  onMode: (fn) => ipcRenderer.on('panel:mode', (e, m) => fn(m)),
+  copy: (t) => ipcRenderer.send('panel:copy', t),
+  size: (dx, dy) => ipcRenderer.send('panel:size', dx, dy),
+  reveal: (p) => ipcRenderer.send('panel:reveal', p),
+  onSlide: (fn) => ipcRenderer.on('panel:slide', (e, open) => fn(open)),
+  onStep: (fn) => ipcRenderer.on('panel:step', (e, t) => fn(t)),
+});

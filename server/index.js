@@ -561,6 +561,7 @@ async function requireUser(req, res, next) {
 }
 
 require("./account")(app, { requireUser, guard });
+require("./relay")(app, { requireUser, dbHit });
 
 app.post("/api/agent", requireUser, guard, async (req, res) => {
   const { messages, tools, max_tokens } = req.body || {};
