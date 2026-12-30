@@ -20,7 +20,7 @@ async function online(samples) {
   form.append('language', 'en');
   form.append('temperature', '0');
   form.append('response_format', 'verbose_json');
-  form.append('prompt', ('Hi Zentrix. Increase the volume by 20%. Close Notepad. Search instagram.com in Chrome. Leave. Chama manager database. Open VS Code, close Chrome, turn on Bluetooth, turn off Wi-Fi. ' + vocabulary).slice(0, 700));
+  form.append('prompt', ('Hi Zentrix. Increase the volume by 20%. Close Notepad. Search instagram.com in Chrome. Leave. Chama manager database. Open Claude AI. Ramzulddin profile. Open VS Code, close Chrome, turn on Bluetooth, turn off Wi-Fi. ' + vocabulary).slice(0, 700));
   let res;
   for (const model of ['whisper-large-v3', 'whisper-large-v3-turbo']) { // the second has its own limit
   form.set('model', model);

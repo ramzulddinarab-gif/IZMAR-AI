@@ -91,6 +91,7 @@ if (!app.requestSingleInstanceLock()) { console.log('ZENTRIX is already running.
 app.on('second-instance', () => win && show());
 
 app.whenReady().then(() => {
+  if (app.isPackaged) require('electron-updater').autoUpdater.checkForUpdatesAndNotify().catch((e) => console.log(e.message));
   // Start with Windows, hidden in the tray
   const login = { path: process.execPath, args: app.isPackaged ? ['--hidden'] : [__dirname, '--hidden'] };
   const off = path.join(app.getPath('userData'), 'no-autostart');

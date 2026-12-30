@@ -83,14 +83,17 @@ public class Win {
 `;
 const windows = () => ps(NATIVE + `
 ConvertTo-Json -Compress @([Win]::List() | % { @{ h = $_[0]; proc = (Get-Process -Id $_[1]).ProcessName; cls = $_[2]; title = $_[3] } })`)
-  .then((j) => [].concat(JSON.parse(j || '[]')));
+  .then((j) => [].concat(JSON.parse((j || '[]').replace(/[\u0000-\u001f]/g, ' '))));
 
 // The window you are using right now
 const active = () => ps(NATIVE + `
 $h = [Win]::GetForegroundWindow().ToString()
 $w = [Win]::List() | ? { $_[0] -eq $h } | Select-Object -First 1
 if ($w) { ConvertTo-Json -Compress @{ proc = (Get-Process -Id $w[1]).ProcessName; title = $w[3] } }`)
-  .then((j) => (j ? JSON.parse(j) : null));
+  .then((j) => (j ? JSON.parse(j.replace(/[\u0000-\u001f]/g, ' ')) : null));
+
+// A second way to close folder windows, through Windows itself
+const closeExplorer = () => ps(`@((New-Object -ComObject Shell.Application).Windows()) | ? { $_.FullName -like '*\\explorer.exe' } | % { $_.Quit() }`);
 
 // Same as clicking X, so unsaved work still gets a "Save?" prompt
 const closeWindows = (handles) => ps(NATIVE + `
@@ -159,6 +162,6 @@ $ids = @(Get-Process chrome,msedge,brave -ErrorAction SilentlyContinue | % Id)
 foreach ($w in $A::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition)) {
   if ($ids -contains $w.Current.ProcessId) { $w.FindAll('Descendants', $tabs) | % { $_.Current.Name } } }`);
 
-const startApps = () => ps('Get-StartApps | ConvertTo-Json -Compress').then((j) => [].concat(JSON.parse(j)));
+const startApps = () => ps('Get-StartApps | ConvertTo-Json -Compress').then((j) => [].concat(JSON.parse(j.replace(/[\u0000-\u001f]/g, ' '))));
 
-module.exports = { reuseTab, listTabs, closeTabs, radio, volume, brightness, startApps, windows, closeWindows, keys, active, paste, showDesktop, battery };
+module.exports = { closeExplorer, reuseTab, listTabs, closeTabs, radio, volume, brightness, startApps, windows, closeWindows, keys, active, paste, showDesktop, battery };

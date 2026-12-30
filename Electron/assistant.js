@@ -5,12 +5,13 @@ const runCommand = require('./commands');
 const think = require('./brain');
 // What Whisper tends to write when someone says "Hey Zentrix"
 // Built from what the offline model actually wrote for "Hi Zentrix" and "Hi Zen"
-const WAKE = /^\W*(?:(?:hi|hey|high|highs|heist|hay|i|as)(?:[\s,.!-]+(?:and|in|end|than|then|that))?[\s,.!-]+(?:zen|zan|xen|sen|z|s|c)?[\s-]?(?:tricks|trix|trics|matrix|centrics|centrix|sentrix|zentrix|zantrix|zentricks|chicks|checks|zechs)|(?:hi|hey|high)(?:[\s-]end)?[\s,.!-]+(?:zen|zan|xen|sen|then|than|zechs)(?: (?:chicks|checks|tricks))?)\b[\s,.!?-]*/i;
+const WAKE = /^\W*(?:(?:hi|hey|high|highs|heist|hay|i|as)(?:[\s,.!-]+(?:and|in|end|than|then|that))?[\s,.!-]+(?:zen|zan|xen|sen|z|s|c)?[\s-]?(?:tricks|trix|trics|and tricks|matrix|centrics|centrix|sentrix|zentrix|zantrix|zentricks|chicks|checks|zechs)|(?:hi|hey|high)(?:[\s-]end)?[\s,.!-]+(?:zen|zan|xen|sen|then|than|zechs)(?: (?:chicks|checks|tricks))?)\b[\s,.!?-]*/i;
 
 module.exports = function startAssistant(getMainWindow) {
   const dir = app.isPackaged ? path.join(process.resourcesPath, 'models') : path.join(__dirname, 'models');
   const speech = require('./speech')(dir);
   think.setWindow(getMainWindow);
+  think.setMic((on) => { muted = !on; mode = 'wake'; phrase = null; pre = []; chunks = []; console.log(muted ? 'Microphone muted' : 'Microphone on'); });
   require('./panel')(speech);
   think.setProgress((t) => island.webContents.send('step', t));
   runCommand.loadApps().then((names) => { speech.setVocabulary(names); });
@@ -25,7 +26,7 @@ module.exports = function startAssistant(getMainWindow) {
   // Show anything the island reports (such as microphone errors) in cmd
   island.webContents.on('console-message', (e, level, message) => console.log('[mic]', e.message ?? message));
   island.loadFile(path.join(__dirname, 'island.html'));
-  console.log('Voice v25 ready. Say "Hi Zen" or "Hi Zentrix", or press Ctrl+Shift+Z');
+  console.log('Voice v30 ready. Say "Hi Zen" or "Hi Zentrix", or press Ctrl+Shift+Z');
   let heard = 0, peak = 0;
 
   let mode = 'wake', chunks = [], spoke = false, quiet = 0, total = 0, voiced = 0;
@@ -65,6 +66,8 @@ module.exports = function startAssistant(getMainWindow) {
   // Carry out one instruction, then wait for the next
   async function handle(text) {
     console.log('Heard:', text);
+    // Drop filler that speech recognition puts in front of a command
+    text = text.replace(/^\W*(?:(?:and|so|um+|uh+)\b[\s,.]*)+/i, '');
     if (!think.dictating() && leaving(text)) return sleep();
     if (!NOISE.test(text)) {
       mode = 'busy'; stopped = false; say('Thinking...');
@@ -176,7 +179,7 @@ module.exports = function startAssistant(getMainWindow) {
       // While you are quiet, keep only the last half second
       if (isLoud(samples)) { spoke = true; quiet = 0; voiced += samples.length; } else quiet += samples.length;
       if (!spoke && chunks.length > 4) total -= chunks.shift().length;
-      if (spoke && (quiet > 16000 * 1.2 || total > 16000 * 20)) { if (voiced >= 16000 * 0.25) finish(); else next(); }
+      if (spoke && (quiet > 16000 * 2 || total > 16000 * 45)) { if (voiced >= 16000 * 0.25) finish(); else next(); }
     }
   });
 

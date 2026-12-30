@@ -1,6 +1,7 @@
-appId: com.ramzi.zentrix
+appId: com.zentrix.desktop
 productName: ZENTRIX AI
 artifactName: ZENTRIX-Setup-${version}.${ext}
+electronDist: node_modules/electron/dist
 directories:
   output: dist
 files:
@@ -9,7 +10,7 @@ files:
   - "!{dist,srv,lan,z}/**"
   - "!**/*.{zip,bak,py}"
   - "!**/.env*"
-  - "!**/*key*.txt"
+  - "!**/zentrix-*key*.txt"
 extraResources:
   - from: models
     to: models
@@ -19,3 +20,7 @@ asarUnpack:
 win:
   target: nsis
   icon: icon.ico
+publish:
+  provider: github
+  owner: ramzulddinarab-gif
+  repo: zentrix-releases

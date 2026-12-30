@@ -1,44 +1,22 @@
 {
   "name": "electron",
-  "version": "1.0.0",
-  "description": "",
+  "version": "1.0.2",
+  "description": "ZENTRIX AI desktop assistant",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win"
   },
-  "build": {
-    "appId": "com.zentrix.desktop",
-    "productName": "ZENTRIX AI",
-    "win": {
-      "icon": "icon.ico"
-    },
-    "electronDist": "node_modules/electron/dist",
-    "files": [
-      "**/*",
-      "!models/**",
-      "!*.zip"
-    ],
-    "extraResources": [
-      {
-        "from": "models",
-        "to": "models"
-      }
-    ],
-    "asarUnpack": [
-      "node_modules/sherpa-onnx*/**",
-      "keywords.txt"
-    ]
-  },
   "keywords": [],
-  "author": "",
+  "author": "Ramzi",
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.0.12"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "sherpa-onnx-node": "^2.0.4",
     "sherpa-onnx-win-x64": "^2.0.4"
   }

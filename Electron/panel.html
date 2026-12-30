@@ -29,11 +29,20 @@
   .mini footer{padding:8px} .mini textarea{height:44px} .mini .row{margin-top:6px}
   #grip{display:none;position:absolute;right:4px;bottom:4px;width:14px;height:14px;cursor:nwse-resize;border-right:2px solid #32b8ff;border-bottom:2px solid #32b8ff;border-radius:0 0 10px 0}
   #p{position:relative} .mini #grip{display:block}
+  #history{display:none;flex:1;overflow-y:auto;padding:12px;flex-direction:column;gap:8px}
+  #p.past #history{display:flex} #p.past #log,#p.past footer{display:none}
+  .chat{display:flex;gap:6px;align-items:center;padding:8px 10px;border-radius:12px;background:#0d1a29;border:1px solid #16466a}
+  .chat.now{border-color:#32b8ff}
+  .name{flex:1;min-width:0;cursor:pointer}
+  .name b{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .name small{color:#7893ab}
+  .name input{width:100%;background:#030a14;color:#e5f3ff;border:1px solid #32b8ff;border-radius:6px;padding:4px;font:inherit}
   .copy{display:block;margin:4px 0 0 auto;padding:2px 6px;border:0;background:transparent;opacity:.6}
 </style>
 <div id="p">
-  <header><span>ZENTRIX <span style="color:#32b8ff">AI</span></span><span><button id="shrink" aria-label="Small window"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg></button> <button id="max" aria-label="Maximize"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg></button> <button id="min" aria-label="Minimize"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="m15 18-6-6 6-6"/></svg></button> <button id="x" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></span></header>
+  <header><span>ZENTRIX <span style="color:#32b8ff">AI</span></span><span><button id="shrink" aria-label="Small window"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg></button> <button id="max" aria-label="Maximize"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg></button> <button id="past" aria-label="Chat history" title="Chat history"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button> <button id="min" aria-label="Minimize"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="m15 18-6-6 6-6"/></svg></button> <button id="x" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></span></header>
   <div id="log"><div class="m ai hint">Tell me what to do, e.g. “Create an Excel workbook in Documents with five members and their contributions”.</div></div>
+  <div id="history"></div>
   <div id="grip" title="Drag to resize"></div>
   <footer>
     <div id="files" title="Click to remove"></div>
@@ -47,7 +56,7 @@
   let files = [], busy = false, live = null, clock, rec = null;
   const add = (cls, text) => { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; log.append(d); log.scrollTop = log.scrollHeight; return d; };
   const showFiles = () => { $('files').textContent = files.map((f) => '📎 ' + f.split(/[\\/]/).pop()).join('   '); };
-  panel.onSlide((open) => { $('p').classList.toggle('open', open); if (open) box.focus(); });
+  panel.onSlide((open) => { $('p').classList.toggle('open', open); if (open) ($('ask')?.firstChild || box).focus(); });
   // Live progress with a timer, so it never looks stuck
   const progress = (text) => {
     clearInterval(clock); if (!live) return;
@@ -59,7 +68,7 @@
   // File paths in a reply become links
   const link = (el, text) => {
     el.textContent = '';
-    text.split(/([A-Z]:\\(?:[^\\<>:"|?*\n]+\\)*(?:[^\\<>:"|?*\n]*?\.[A-Za-z0-9]{1,5}(?!\w)|[\w-]+))/).forEach((part, i) => {
+    text.split(/([A-Z]:\\(?:[^\\<>:"|?*\n]+\\)*(?:[^\\<>:"|?*\n]*?\.[A-Za-z0-9]{1,5}(?!\w)|[^\\<>:"|?*\n]+?(?=\n|$)|[\w-]+))/).forEach((part, i) => {
       const node = document.createElement(i % 2 ? 'a' : 'span'); node.textContent = part;
       if (i % 2) node.onclick = () => panel.reveal(part);
       el.append(node);
@@ -71,6 +80,65 @@
     const icon = b.innerHTML;
     b.onclick = () => { panel.copy(text); b.textContent = 'Copied'; b.style.opacity = 1; setTimeout(() => { b.innerHTML = icon; b.style.opacity = ''; }, 1000); };
     el.append(b);
+  };
+  // Yes / No buttons: Enter picks Yes, right arrow moves to No
+  const choices = () => {
+    const row = document.createElement('div'); row.className = 'row'; row.id = 'ask';
+    const answer = (word) => { if (busy) return; row.remove(); box.value = word; send(); };
+    for (const [label, word] of [['Yes', 'yes'], ['No', 'no']]) {
+      const b = document.createElement('button'); b.textContent = label; b.onclick = () => answer(word); row.append(b);
+    }
+    row.onkeydown = (e) => { const [yes, no] = row.children; if (e.key === 'ArrowRight') no.focus(); if (e.key === 'ArrowLeft') yes.focus(); };
+    log.append(row); log.scrollTop = log.scrollHeight; row.firstChild.focus();
+  };
+  // Chat history. Switching waits until the current request is finished
+  const HINT = log.firstElementChild.cloneNode(true);
+  const ask_ = (m) => console.log('ZXH|' + JSON.stringify(m));
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  $('past').onclick = () => {
+    if ($('p').classList.contains('past')) return $('p').classList.remove('past');
+    if (!busy) ask_({ do: 'list' });
+  };
+  window.zxShow = (data) => {
+    if (busy) return;
+    if (data.messages) {
+      $('p').classList.remove('past');
+      log.replaceChildren();
+      for (const m of data.messages) {
+        const d = add(m.role === 'user' ? 'you' : 'ai', m.content);
+        if (m.role !== 'user') link(d, m.content);
+        copyable(d, m.content);
+      }
+      if (!data.messages.length) log.append(HINT.cloneNode(true));
+      log.scrollTop = log.scrollHeight;
+      return box.focus();
+    }
+    $('p').classList.add('past');
+    const fresh = make('button', '', '+ New chat');
+    fresh.onclick = () => ask_({ do: 'new' });
+    $('history').replaceChildren(fresh, ...data.list.map((c) => {
+      const row = make('div', c.current ? 'chat now' : 'chat'), name = make('div', 'name');
+      name.tabIndex = 0;
+      name.append(make('b', '', c.title), make('small', '', c.when));
+      name.onclick = () => ask_({ do: 'open', id: c.id });
+      name.onkeydown = (e) => { if (e.key === 'Enter') name.click(); };
+      const edit = make('button', '', '✎'), drop = make('button', '', '🗑');
+      edit.title = 'Rename'; drop.title = 'Delete';
+      edit.onclick = () => {
+        const input = make('input'); input.value = c.title; input.maxLength = 60;
+        name.onclick = name.onkeydown = null; name.replaceChildren(input); input.focus(); input.select();
+        edit.textContent = '✓'; edit.title = 'Save name'; // tick-to-save
+        edit.onclick = () => ask_({ do: 'rename', id: c.id, title: input.value });
+        input.onkeydown = (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') ask_({ do: 'rename', id: c.id, title: input.value });
+          if (e.key === 'Escape') ask_({ do: 'list' });
+        };
+      };
+      drop.onclick = () => { if (drop.textContent === 'Sure?') ask_({ do: 'delete', id: c.id }); else drop.textContent = 'Sure?'; };
+      row.append(name, edit, drop);
+      return row;
+    }));
   };
   let held = null;
   $('grip').onpointerdown = (e) => { $('grip').setPointerCapture(e.pointerId); held = [e.screenX, e.screenY]; };
@@ -86,14 +154,14 @@
     const text = box.value.trim();
     if (busy || (!text && !files.length)) return;
     const sent = files;
-    busy = true; box.value = ''; files = []; showFiles();
+    $('p').classList.remove('past'); busy = true; box.value = ''; files = []; showFiles();
     document.querySelector('.hint')?.remove();
     copyable(add('you', text + sent.map((f) => '\n📎 ' + f.split(/[\\/]/).pop()).join('')), text);
     live = add('ai', ''); progress('Working'); working(true);
     let reply;
     try { reply = await panel.run(text || 'Read the attached files and tell me what they are about', sent); }
     catch (e) { reply = 'Something went wrong: ' + e.message; }
-    clearInterval(clock); working(false); link(live, reply.trim()); copyable(live, reply.trim()); live = null; busy = false; log.scrollTop = log.scrollHeight; box.focus();
+    clearInterval(clock); working(false); link(live, reply.trim()); copyable(live, reply.trim()); live = null; busy = false; log.scrollTop = log.scrollHeight; box.focus(); $('ask')?.remove(); if (/Should I |say yes or no/i.test(reply)) choices();
   }
   $('send').onclick = () => (busy ? panel.stop() : send());
   $('x').onclick = () => panel.close();

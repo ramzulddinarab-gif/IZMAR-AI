@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const system = require('./system');
+const capture = require('./capture');
 
 const SITES = { youtube: 'https://youtube.com', gmail: 'https://mail.google.com', whatsapp: 'https://web.whatsapp.com',
   google: 'https://google.com', facebook: 'https://facebook.com', github: 'https://github.com' };
@@ -106,7 +107,8 @@ async function closeApp(name) {
   // ZENTRIX itself and the cmd window running it are never closed
   const open = (await system.windows()).filter((w) => !/electron|zentrix/i.test(w.proc) && !(/^(cmd|WindowsTerminal|powershell)$/i.test(w.proc) && /npm|zentrix/i.test(w.title)) && w.cls !== 'Progman' && (/explorer|folder/.test(name) || w.cls !== 'CabinetWClass') && (browser || !/^(chrome|msedge|brave)$/i.test(w.proc)));
   let match;
-  if (/^(file )?explorer$|^folders?$/.test(name)) match = open.filter((w) => w.cls === 'CabinetWClass');
+  const explorer = /^(windows )?(file )?explorer$|^folders?$/.test(name);
+  if (explorer) match = open.filter((w) => w.cls === 'CabinetWClass');
   else {
     const want = squash(PROCESS[name] || name);
     const names = (w) => [w.proc, w.title, w.title.split(' - ').pop()].map((t) => squash(clean(t)));
@@ -119,10 +121,30 @@ async function closeApp(name) {
   }
   if (!match.length) return `I don’t see ${name} open`;
   await system.closeWindows(match.map((w) => w.h));
-  return 'Closing ' + (match[0].title.split(' - ').pop() || name).replace(/[\u200b\u200e]/g, '');
+  // Only say it closed after checking that the windows are gone
+  const asked = new Set(match.map((w) => w.h));
+  const stillOpen = async () => {
+    await new Promise((r) => setTimeout(r, 900));
+    return (await system.windows()).filter((w) => asked.has(w.h));
+  };
+  let left = await stillOpen();
+  if (left.length && explorer) { await system.closeExplorer(); left = await stillOpen(); }
+  const label = explorer ? 'File Explorer' : (match[0].title.split(' - ').pop() || name).replace(/[\u200b\u200e]/g, '');
+  return left.length ? `I couldn’t close ${label}, it is still open` : 'Closed ' + label;
 }
 
 async function device(cmd, text) {
+  const asking = /^(how|what|where|why)\b/.test(cmd);
+  if (!asking && /\b(stop|end|finish)( the| my)?( screen)? ?record/.test(cmd)) {
+    const file = await capture.stop();
+    return file ? { say: 'Recording saved in Videos, Screen Recordings', file } : 'I’m not recording right now';
+  }
+  if (!asking && /\b(screen ?record|record(ing)? (my |the )?screen|start (a |the )?(screen )?record)/.test(cmd))
+    return (await capture.start()) ? 'Recording your screen. Say stop recording when you’re done' : 'I’m already recording';
+  if (!asking && /screen ?shot/.test(cmd)) {
+    const file = await capture.screenshot();
+    return { say: 'Screenshot saved in Pictures, Screenshots', file };
+  }
   const typed = text.match(/^\W*(?:type|write down)\s+(.+)$/i)?.[1];
   if (typed) { clipboard.writeText(typed); await system.paste(); return 'Typed it'; }
 
@@ -164,7 +186,6 @@ async function device(cmd, text) {
     return `Timer set for ${timer[1]} ${timer[2]}s`;
   }
   if (/^lock (?:the |my )?(?:pc|laptop|computer|screen)$/.test(cmd)) { execFile('rundll32', ['user32.dll,LockWorkStation']); return 'Locking'; }
-  if (/screen ?shot/.test(cmd)) { await shell.openExternal('ms-screenclip:'); return 'Screenshot'; }
   return null;
 }
 
@@ -178,14 +199,14 @@ async function runCommand(text) {
   // Common mishearings of "close" and "search"
   cmd = cmd.replace(/^(closed|closes|clothes|clause|claws|cloze|clos)\b/, 'close').replace(/^(saitch|sach|sac|sarch|serch|surch|such|sage)\b/, 'search');
   const done = await device(cmd, text);
-  if (done) return { say: done };
+  if (done) return typeof done === 'string' ? { say: done } : done;
   if (question) return { chat: true };
 
   // "open Chrome and search Instagram"
   const both = cmd.match(/^open (?:google )?chrome and (?:search|google)(?: for)? (.+)$/)?.[1];
   if (both) { inChrome('https://www.google.com/search?q=' + encodeURIComponent(both)); return { say: 'Searching ' + both }; }
 
-  const closing = cmd.match(/^(?:close|quit|exit|kill) (?:the |my )?(.+?)(?: app)?$/)?.[1];
+  const closing = cmd.match(/^(?:close|quit|exit|kill) (?:the |my |your )?(.+?)(?: app)?$/)?.[1];
   if (closing) return { say: await closeApp(closing) };
 
   const where = cmd.match(/ (?:in|on|using) (chrome|google|youtube)$/)?.[1];

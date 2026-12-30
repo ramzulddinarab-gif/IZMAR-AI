@@ -1,0 +1,139 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;overflow:hidden;font:14px/1.45 Segoe UI,sans-serif;color:#e5f3ff}
+  #p{height:100vh;width:100vw;display:flex;flex-direction:column;background:#040b16;border-right:1px solid #1d5a80;
+    transform:translateX(-100%);transition:transform .2s ease-out}
+  #p.open{transform:none}
+  header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #123a5a;letter-spacing:3px;font-weight:800}
+  button{background:#0b2540;color:#9bdfff;border:1px solid #1d5a80;border-radius:10px;padding:8px 12px;cursor:pointer}
+  button:hover,button:focus-visible{border-color:#32b8ff}
+  #log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+  .m{max-width:92%;padding:10px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+  .you{align-self:flex-end;background:#123d63}
+  .ai{align-self:flex-start;background:#101f31;border:1px solid #16466a}
+  .hint{color:#7893ab}
+  footer{padding:12px;border-top:1px solid #123a5a}
+  #files{font-size:12px;color:#7fd4ff;margin-bottom:6px;cursor:pointer}
+  textarea{width:100%;height:84px;resize:none;background:#0d1a29;color:#f0f8ff;border:1px solid #1b5278;border-radius:12px;padding:10px;font:inherit}
+  .row{display:flex;gap:8px;margin-top:8px}
+  #send{margin-left:auto;background:#087fc2;color:#fff}
+  ::-webkit-scrollbar{width:8px;background:transparent}
+  ::-webkit-scrollbar-thumb{background:#ffffff1f;border-radius:8px}
+  a{color:#7fd4ff;cursor:pointer;text-decoration:underline}
+  #max{display:none}
+  .mini #max{display:inline-block} .mini #shrink{display:none}
+  #p.mini{border:1px solid #1d5a80;border-radius:22px;overflow:hidden}
+  .mini header{-webkit-app-region:drag;padding:8px 12px} header button{-webkit-app-region:no-drag}
+  .mini footer{padding:8px} .mini textarea{height:44px} .mini .row{margin-top:6px}
+  #grip{display:none;position:absolute;right:4px;bottom:4px;width:14px;height:14px;cursor:nwse-resize;border-right:2px solid #32b8ff;border-bottom:2px solid #32b8ff;border-radius:0 0 10px 0}
+  #p{position:relative} .mini #grip{display:block}
+  .copy{display:block;margin:4px 0 0 auto;padding:2px 6px;border:0;background:transparent;opacity:.6}
+</style>
+<div id="p">
+  <header><span>ZENTRIX <span style="color:#32b8ff">AI</span></span><span><button id="shrink" aria-label="Small window"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg></button> <button id="max" aria-label="Maximize"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg></button> <button id="min" aria-label="Minimize"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="m15 18-6-6 6-6"/></svg></button> <button id="x" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></span></header>
+  <div id="log"><div class="m ai hint">Tell me what to do, e.g. “Create an Excel workbook in Documents with five members and their contributions”.</div></div>
+  <div id="grip" title="Drag to resize"></div>
+  <footer>
+    <div id="files" title="Click to remove"></div>
+    <textarea id="box" placeholder="Type an action or question... (Enter sends)"></textarea>
+    <div class="row"><button id="clip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> Attach</button><button id="mic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg> Record</button><button id="send">Send</button></div>
+  </footer>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = $('log'), box = $('box'), mic = $('mic');
+  let files = [], busy = false, live = null, clock, rec = null;
+  const add = (cls, text) => { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; log.append(d); log.scrollTop = log.scrollHeight; return d; };
+  const showFiles = () => { $('files').textContent = files.map((f) => '📎 ' + f.split(/[\\/]/).pop()).join('   '); };
+  panel.onSlide((open) => { $('p').classList.toggle('open', open); if (open) ($('ask')?.firstChild || box).focus(); });
+  // Live progress with a timer, so it never looks stuck
+  const progress = (text) => {
+    clearInterval(clock); if (!live) return;
+    const since = Date.now();
+    const draw = () => { live.textContent = `▸ ${text}… ${Math.round((Date.now() - since) / 1000)}s`; };
+    clock = setInterval(draw, 1000); draw(); log.scrollTop = log.scrollHeight;
+  };
+  panel.onStep(progress);
+  // File paths in a reply become links
+  const link = (el, text) => {
+    el.textContent = '';
+    text.split(/([A-Z]:\\(?:[^\\<>:"|?*\n]+\\)*(?:[^\\<>:"|?*\n]*?\.[A-Za-z0-9]{1,5}(?!\w)|[\w-]+))/).forEach((part, i) => {
+      const node = document.createElement(i % 2 ? 'a' : 'span'); node.textContent = part;
+      if (i % 2) node.onclick = () => panel.reveal(part);
+      el.append(node);
+    });
+  };
+  const copyable = (el, text) => {
+    const b = document.createElement('button'); b.className = 'copy'; b.title = 'Copy';
+    b.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+    const icon = b.innerHTML;
+    b.onclick = () => { panel.copy(text); b.textContent = 'Copied'; b.style.opacity = 1; setTimeout(() => { b.innerHTML = icon; b.style.opacity = ''; }, 1000); };
+    el.append(b);
+  };
+  // Yes / No buttons: Enter picks Yes, right arrow moves to No
+  const choices = () => {
+    const row = document.createElement('div'); row.className = 'row'; row.id = 'ask';
+    const answer = (word) => { if (busy) return; row.remove(); box.value = word; send(); };
+    for (const [label, word] of [['Yes', 'yes'], ['No', 'no']]) {
+      const b = document.createElement('button'); b.textContent = label; b.onclick = () => answer(word); row.append(b);
+    }
+    row.onkeydown = (e) => { const [yes, no] = row.children; if (e.key === 'ArrowRight') no.focus(); if (e.key === 'ArrowLeft') yes.focus(); };
+    log.append(row); log.scrollTop = log.scrollHeight; row.firstChild.focus();
+  };
+  let held = null;
+  $('grip').onpointerdown = (e) => { $('grip').setPointerCapture(e.pointerId); held = [e.screenX, e.screenY]; };
+  $('grip').onpointermove = (e) => { if (!held) return; panel.size(e.screenX - held[0], e.screenY - held[1]); held = [e.screenX, e.screenY]; };
+  $('grip').onpointerup = () => { held = null; };
+  $('min').onclick = () => panel.minimize();
+  $('max').onclick = () => panel.expand();
+  $('shrink').onclick = () => panel.shrink();
+  panel.onMode((m) => { $('p').classList.toggle('mini', m === 'mini'); log.scrollTop = log.scrollHeight; });
+  // While it works, Send turns into a stop square
+  const working = (on) => { $('send').innerHTML = on ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>' : 'Send'; $('send').title = on ? 'Stop' : ''; };
+  async function send() {
+    const text = box.value.trim();
+    if (busy || (!text && !files.length)) return;
+    const sent = files;
+    busy = true; box.value = ''; files = []; showFiles();
+    document.querySelector('.hint')?.remove();
+    copyable(add('you', text + sent.map((f) => '\n📎 ' + f.split(/[\\/]/).pop()).join('')), text);
+    live = add('ai', ''); progress('Working'); working(true);
+    let reply;
+    try { reply = await panel.run(text || 'Read the attached files and tell me what they are about', sent); }
+    catch (e) { reply = 'Something went wrong: ' + e.message; }
+    clearInterval(clock); working(false); link(live, reply.trim()); copyable(live, reply.trim()); live = null; busy = false; log.scrollTop = log.scrollHeight; box.focus(); $('ask')?.remove(); if (/Should I |say yes or no/i.test(reply)) choices();
+  }
+  $('send').onclick = () => (busy ? panel.stop() : send());
+  $('x').onclick = () => panel.close();
+  box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  document.onkeydown = (e) => { if (e.key === 'Escape') panel.close(); };
+  $('clip').onclick = async () => { files = [...new Set([...files, ...await panel.attach()])].slice(0, 5); showFiles(); };
+  $('files').onclick = () => { files = []; showFiles(); };
+  mic.onclick = async () => {
+    if (rec) {
+      const r = rec; rec = null;
+      const label = mic.dataset.label;
+      r.stream.getTracks().forEach((t) => t.stop()); r.node.disconnect(); r.ctx.close();
+      mic.textContent = 'Transcribing…'; mic.disabled = true;
+      const all = new Float32Array(r.parts.reduce((n, c) => n + c.length, 0));
+      r.parts.reduce((at, c) => { all.set(c, at); return at + c.length; }, 0);
+      try { const heard = await panel.transcribe(all); if (heard) box.value = `${box.value} ${heard}`.trim(); else add('ai', 'I did not catch any speech. Check the microphone.'); }
+      catch (e) { add('ai', 'Could not transcribe that: ' + e.message); }
+      mic.innerHTML = label; mic.disabled = false; box.focus();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext({ sampleRate: 16000 }), node = ctx.createScriptProcessor(4096, 1, 1), parts = [];
+      // Stops collecting after one minute
+      node.onaudioprocess = (e) => { if (parts.length < 235) parts.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
+      await ctx.resume();
+      mic.dataset.label = mic.innerHTML;
+      rec = { stream, ctx, node, parts };
+      mic.textContent = '■ Stop';
+    } catch (e) { add('ai', 'Microphone problem: ' + e.message); }
+  };
+</script>

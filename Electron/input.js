@@ -33,7 +33,14 @@ function live(script) {
 }
 
 const read = () => live(`
-$w = [System.Windows.Automation.AutomationElement]::FromHandle([Z.U]::GetForegroundWindow())
+Add-Type -Name V -Namespace Z -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetWindow(System.IntPtr h,uint c); [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport("user32.dll")] public static extern int GetWindowTextLength(System.IntPtr h); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint id);'
+$h = [Z.U]::GetForegroundWindow()
+for ($i = 0; $i -lt 200 -and $h -ne [IntPtr]::Zero; $i++) {
+  $id = 0; [Z.V]::GetWindowThreadProcessId($h, [ref]$id) | Out-Null
+  if ([Z.V]::IsWindowVisible($h) -and -not [Z.U]::IsIconic($h) -and [Z.V]::GetWindowTextLength($h) -gt 0 -and (Get-Process -Id $id).ProcessName -notmatch 'electron|zentrix') { break }
+  $h = [Z.V]::GetWindow($h, 2)
+}
+$w = [System.Windows.Automation.AutomationElement]::FromHandle($h)
 $all = $w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)
 $out = foreach ($e in $all) { $c = $e.Current; $r = $c.BoundingRectangle
   if ($c.Name -and -not $c.IsOffscreen -and $r.Width -gt 4) { @{ n = $c.Name; x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height } } }
@@ -67,7 +74,9 @@ if ($first.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit
     else { $e = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($e) }
   }
 }
-if (-not $done) { $first.SetFocus() }`);
+if (-not $done) { if ($first.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { $first.SetFocus() } else { 'tap' } }`);
+// A real mouse click, for buttons and list rows that ignore the quiet way
+const tap = (t) => live(`[Z.U]::SetCursorPos(${Math.round(t.x + t.w / 2)}, ${Math.round(t.y + t.h / 2)}) | Out-Null; Start-Sleep -Milliseconds 120; [Z.U]::mouse_event(2,0,0,0,0); [Z.U]::mouse_event(4,0,0,0,0)`);
 const KEYS = { back: '%{LEFT}', forward: '%{RIGHT}', close_tab: '^w', new_tab: '^t', next: '{DOWN}', previous: '{UP}',
   page_down: '{PGDN}', page_up: '{PGUP}', enter: '{ENTER}', escape: '{ESC}', save: '^s', select_all: '^a' };
 const keys = (seq) => ps(`[System.Windows.Forms.SendKeys]::SendWait($env:ZK)`, { ZK: seq });
@@ -100,7 +109,7 @@ if ($a -eq 'word_format') {
   $doc = @($w.Documents) | Where-Object { $_.Name -eq (Split-Path $d -Leaf) } | Select-Object -First 1
   if (-not $doc) { $doc = $w.Documents.Open($d) }
   pretty $doc
-  if ($doc.Sections.Item(1).Footers.Item(1).PageNumbers.Count -eq 0) { $null = $doc.Sections.Item(1).Footers.Item(1).PageNumbers.Add(1) }
+  if ($doc.Sections.Item(1).Footers.Item(1).PageNumbers.Count -eq 0) { $null = $doc.Sections.Item(1).Footers.Item(1).PageNumbers.Add() }
   $doc.Save(); $w.Activate(); 'I formatted that same document and saved it.'; exit }
 if ($a -eq 'word_edit') {
   $j = ConvertFrom-Json $d
@@ -118,7 +127,16 @@ if ($a -eq 'word_edit') {
   if ($j.font) { $doc.Content.Font.Name = $j.font; $did += 'changed the font' }
   if ($j.watermark) { $h = $doc.Sections.Item(1).Headers.Item(1); $p = $h.Shapes.AddTextEffect(0, $j.watermark, 'Calibri', 60, 0, 0, 100, 300); $p.Fill.ForeColor.RGB = 12632256; $p.Fill.Transparency = 0.6; $p.Line.Visible = 0; $p.Rotation = 315; $p.RelativeHorizontalPosition = 0; $p.RelativeVerticalPosition = 0; $p.Left = -999995; $p.Top = -999995; $did += 'added a watermark' }
   if ($j.underline) { $did += 'underlined the titles' }; if ($j.bold) { $did += 'bolded the titles' }; if ($j.roman) { $did += 'numbered the headings in Roman numerals' }; if ($j.justify) { $did += 'justified the text' }
-  $doc.Save(); $w.Activate(); "In the same document, I $($did -join ', ')."; exit }
+  $bad = @()
+  if ($j.noWatermark) { foreach ($sec in @($doc.Sections)) { foreach ($k in 1..3) { $sh = $sec.Headers.Item($k).Shapes; for ($n = $sh.Count; $n -ge 1; $n--) { $sh.Item($n).Delete() } } }
+    if ($doc.Sections.Item(1).Headers.Item(1).Shapes.Count) { $bad += 'remove the watermark' } else { $did += 'removed the watermark' } }
+  if ($j.pageRoman) { foreach ($sec in @($doc.Sections)) { $ft = $sec.Footers.Item(1); if ($ft.PageNumbers.Count -eq 0) { $null = $ft.PageNumbers.Add() }; $ft.PageNumbers.NumberStyle = 2 }
+    if ($doc.Sections.Item(1).Footers.Item(1).PageNumbers.NumberStyle -eq 2) { $did += 'changed the page numbers to Roman numerals' } else { $bad += 'change the page numbers' } }
+  if ($j.margin) { $p = $doc.PageSetup; $p.TopMargin = 72; $p.BottomMargin = 72; $p.LeftMargin = 72; $p.RightMargin = 72
+    if ([Math]::Round($p.LeftMargin) -eq 72) { $did += 'set one inch margins' } else { $bad += 'set the margins' } }
+  if ($j.double) { $doc.Content.ParagraphFormat.LineSpacingRule = 2
+    if ($doc.Paragraphs.Item(2).LineSpacingRule -eq 2) { $did += 'double spaced the lines' } else { $bad += 'double space the lines' } }
+  $doc.Save(); $w.Activate(); "In the same document, I $($did -join ', ')." + $(if ($bad) { " I could not $($bad -join ' or ')." }); exit }
 if ($a -eq 'excel_chart') {
   try { $x = $m::GetActiveObject('Excel.Application') } catch { $x = New-Object -ComObject Excel.Application }
   $x.Visible = $true
@@ -154,7 +172,7 @@ if ($a -eq 'word_new' -or $a -eq 'excel_table') {
     try { $w = $m::GetActiveObject('Word.Application') } catch { $w = New-Object -ComObject Word.Application }
     $w.Visible = $true; $doc = $w.Documents.Add(); $doc.Content.Text = ($j.text -replace '\\r?\\n', [char]13); 
     pretty $doc
-    $sec = $doc.Sections.Item(1); $null = $sec.Footers.Item(1).PageNumbers.Add(1)
+    $sec = $doc.Sections.Item(1); $null = $sec.Footers.Item(1).PageNumbers.Add()
     if ($j.mark) { $m2 = $sec.Headers.Item(1).Shapes.AddTextEffect(0, $j.mark, 'Calibri', 60, 0, 0, 100, 300); $m2.Fill.ForeColor.RGB = 12632256; $m2.Fill.Transparency = 0.6; $m2.Line.Visible = 0; $m2.Rotation = 315; $m2.RelativeHorizontalPosition = 0; $m2.RelativeVerticalPosition = 0; $m2.Left = -999995; $m2.Top = -999995 }
     $doc.SaveAs2($file, 16); $w.Activate()
     "Saved and opened $file with $($doc.ComputeStatistics(0)) words" }
@@ -183,4 +201,4 @@ if ($env:ZW -eq 'minimize') { [Z.U]::ShowWindow($h, 6) | Out-Null; Start-Sleep -
 if ($env:ZW -eq 'maximize') { [Z.U]::ShowWindow($h, 3) | Out-Null } elseif ($env:ZW -eq 'restore' -or [Z.U]::IsIconic($h)) { [Z.U]::ShowWindow($h, 9) | Out-Null }
 [Z.U]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 300
 if ([Z.U]::GetForegroundWindow() -eq $h) { 'ok' }`, { ZH: String(handle), ZW: action });
-module.exports = { keys, windowDo, read, find, click, press, KEYS, type, office, style };
+module.exports = { live, keys, windowDo, read, find, click, tap, press, KEYS, type, office, style };
