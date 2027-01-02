@@ -30,6 +30,12 @@ module.exports = function startPanel(speech) {
   const big = make(sized(), 'panel.html');
   win = big.w;
 
+  // Opens the panel on a chat, used by the screen lens
+  module.exports.show = async (messages) => {
+    await open();
+    await win.webContents.executeJavaScript(`window.zxShow(${JSON.stringify({ messages })})`);
+  };
+
   async function open(next = mode) {
     await big.ready; mode = next; box.hide();
     win.setBounds(mode === 'mini' ? sized() : { x: a.x, y: a.y, width: 420, height: a.height });
@@ -55,7 +61,13 @@ module.exports = function startPanel(speech) {
   // Transparent windows cannot be resized by Windows, so the corner grip does it
   on('panel:size', (dx, dy) => { if (mode !== 'mini') return; const b = win.getBounds();
     mini = { x: b.x, y: b.y, w: Math.max(300, Math.min(900, b.width + dx)), h: Math.max(320, Math.min(900, b.height + dy)) }; win.setBounds(sized()); keep(); });
-  on('panel:reveal', (p) => { while (p && !fs.existsSync(p)) p = /[ .,;:)]/.test(p) ? p.replace(/[ .,;:)][^ .,;:)]*$/, '') : ''; if (!p) return; shell.showItemInFolder(p);
+  // Web links open in Chrome, or the usual browser if Chrome is not there
+  const openWeb = (url) => {
+    const chrome = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean)
+      .map((dir) => path.join(dir, 'Google', 'Chrome', 'Application', 'chrome.exe')).find((exe) => fs.existsSync(exe));
+    if (chrome) require('child_process').execFile(chrome, [url]); else shell.openExternal(url);
+  };
+  on('panel:reveal', (p) => { if (/^https?:\/\//i.test(p)) { try { openWeb(new URL(p).href); } catch {} return; } while (p && !fs.existsSync(p)) p = /[ .,;:)]/.test(p) ? p.replace(/[ .,;:)][^ .,;:)]*$/, '') : ''; if (!p) return; shell.showItemInFolder(p);
     if (!/\.(exe|bat|cmd|ps1|vbs|js|reg|lnk|scr|msi)$/i.test(p)) shell.openPath(p); });
 
   ipcMain.handle('panel:run', async (e, text, files) => {

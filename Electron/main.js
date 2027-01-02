@@ -123,6 +123,7 @@ app.whenReady().then(() => {
 
   globalShortcut.register('Control+Shift+Space', show);
   const setListening = startAssistant(() => win);
+  require('./lens')();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open', click: show },
     { label: 'Reload', click: () => win.loadURL(SITE) },

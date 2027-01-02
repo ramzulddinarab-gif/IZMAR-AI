@@ -65,13 +65,19 @@
     clock = setInterval(draw, 1000); draw(); log.scrollTop = log.scrollHeight;
   };
   panel.onStep(progress);
-  // File paths in a reply become links
+  // Web addresses and file paths in a reply become links
+  const PATHS = /([A-Z]:\\(?:[^\\<>:"|?*\n]+\\)*(?:[^\\<>:"|?*\n]*?\.[A-Za-z0-9]{1,5}(?!\w)|[^\\<>:"|?*\n]+?(?=\n|$)|[\w-]+))/;
+  const URLS = /((?:https?:\/\/|www\.)[^\s<>"“”]*[^\s<>"“”'’.,;:!?)\]*])/i;
   const link = (el, text) => {
     el.textContent = '';
-    text.split(/([A-Z]:\\(?:[^\\<>:"|?*\n]+\\)*(?:[^\\<>:"|?*\n]*?\.[A-Za-z0-9]{1,5}(?!\w)|[^\\<>:"|?*\n]+?(?=\n|$)|[\w-]+))/).forEach((part, i) => {
-      const node = document.createElement(i % 2 ? 'a' : 'span'); node.textContent = part;
-      if (i % 2) node.onclick = () => panel.reveal(part);
+    const put = (part, go) => {
+      const node = document.createElement(go ? 'a' : 'span'); node.textContent = part;
+      if (go) { node.href = '#'; node.onclick = (e) => { e.preventDefault(); panel.reveal(go); }; }
       el.append(node);
+    };
+    text.split(URLS).forEach((chunk, i) => {
+      if (i % 2) return put(chunk, /^www\./i.test(chunk) ? 'https://' + chunk : chunk);
+      chunk.split(PATHS).forEach((part, j) => put(part, j % 2 ? part : null));
     });
   };
   const copyable = (el, text) => {

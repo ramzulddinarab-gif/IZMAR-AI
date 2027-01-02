@@ -62,6 +62,48 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Risky things wait for your spoken yes; the AI cannot approve them itself
 const confirm = (question, action) => { pending = action; return 'NOT DONE. Ask the user: ' + question; };
 
+const MOVIES = `Here are some legal places for movies:
+Internet Archive, free downloads of older and public domain films: https://archive.org/details/moviesandfilms
+YouTube, free and paid movies: https://www.youtube.com/movies
+Plex, free streaming with adverts: https://watch.plex.tv
+Netflix, paid, with offline downloads in its app: https://www.netflix.com
+Prime Video, paid, with offline downloads in its app: https://www.primevideo.com
+Some titles or services may not be available in your country.`;
+
+// "close for sst 101 then" means the SST 101 tab
+function closeTarget(text) {
+  let name = text.match(/^(?:(?:please|can you|could you|then|also|ok(?:ay)?),? )*(?:close|colse|clsoe)\s+(.+)$/i)?.[1];
+  if (!name || / and |\b(all|everything|call|meeting|desktop|zentrix)\b/i.test(name)) return null;
+  let before;
+  do {
+    before = name;
+    name = name.replace(/[\s\\/.!?,]+$/, '')
+      .replace(/\s+(then|now|please|too|also|instead|for me|tabs?|(in|on|from) (google )?(chrome|edge|brave))$/i, '')
+      .replace(/^(for me|for|of|the|my|that|this|tabs?( for| of)?|one)\s+/i, '');
+  } while (name !== before);
+  return /^(it|this|that|them|tabs?|windows?|one)?$/i.test(name) ? null : name;
+}
+// The open tab that shares the most words with the name asked for
+function closestTab(name, titles) {
+  const words = (t) => t.toLowerCase().match(/[a-z0-9]+/g) || [];
+  const want = words(name);
+  return titles.map((title) => {
+    const has = words(title), hits = want.filter((w) => has.includes(w));
+    return { title, score: hits.some((w) => w.length >= 3 && /[a-z]/.test(w)) ? hits.length / want.length : 0 };
+  }).filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score || a.title.length - b.title.length)[0]?.title;
+}
+async function closeNamed(text) {
+  const name = closeTarget(text);
+  if (!name) return null;
+  const said = (await run('close ' + name)).say;
+  if (!/^I don.t see|^I couldn.t find/.test(said)) return said + '.';
+  const titles = (await system.listTabs()).split(/\r?\n/).map((t) => t.replace(/ - Memory usage.*$/, '').trim()).filter(Boolean);
+  const near = closestTab(name, titles);
+  if (!near) return said + '.';
+  return confirm(`close it? I do not see ${name}, but the closest tab is “${near}”. Say yes or no.`, async () =>
+    ((await system.closeTabs(near.toLowerCase())) ? `Closed “${near}”.` : `I could not close “${near}”.`)).replace('NOT DONE. Ask the user: ', 'Should I ');
+}
+
 function safePath(p) {
   const [head, ...rest] = p.replace(/\\/g, '/').split('/');
   const folder = ['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'].find((f) => f === head.toLowerCase());
@@ -984,6 +1026,9 @@ async function extras(q) {
     return confirm('lock the laptop? Say yes or no.', async () => { execFile('rundll32', ['user32.dll,LockWorkStation']); return 'Locking.'; }).replace('NOT DONE. Ask the user: ', 'Should I ');
   const app_ = await apps.handle(q);
   if (app_) return app_;
+  if (/\b(movies?|films?|series)\b/i.test(q) && /\b(web ?sites?|sites?|links?)\b/i.test(q) && !/^(open|close|play)\b/i.test(q)) return MOVIES;
+  const shut = await closeNamed(q);
+  if (shut) return shut;
   if (/\bdefault\b.*\bwallpaper\b|\bwallpaper\b.*\b(default|normal|original)\b/i.test(q) || Date.now() - (mem.wallAt || 0) < 600000 && /^(?:(?:set|change|put) (?:it )?)?(?:back )?to (?:the )?(default|normal|original)\b|^back to (the )?(default|normal)\b/i.test(q)) {
     mem.wallAt = Date.now(); save(); return defaultWallpaper();
   }
@@ -1321,7 +1366,7 @@ async function lookAt(file, question) {
     console.log('Image model:', res.status, (await res.text()).slice(0, 300));
   } catch (e) { console.log('Image model:', e.message); }
   try { // second way: Groq's picture-reading model
-    const res = await cloud.ai('groq', JSON.stringify({ model: 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: [{ type: 'text', text: question }, { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } }] }], max_completion_tokens: 2000 }), AbortSignal.timeout(45000));
+    const res = await cloud.ai('groq', JSON.stringify({ model: 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: [{ type: 'text', text: question }, { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } }] }], max_completion_tokens: 900, reasoning_effort: 'none' }), AbortSignal.timeout(45000));
     if (res.ok) return (await res.json()).choices[0].message.content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/[*#`]/g, '').trim();
     console.log('Groq image:', res.status, (await res.text()).slice(0, 300));
   } catch (e) { console.log('Groq image:', e.message); }
@@ -1493,13 +1538,13 @@ async function respondOne(text) {
   if (!fact && !NEWS.test(text) && !/\b(edit|change|update|revise|rewrite|improve|put|call|essay|letter|report|apps?|whatsapp|instagram|gmail|unread|wallpaper|open|close|create|make|write|click|play|pause|save|maximi[sz]e|minimi[sz]e|bring|type|delete|scroll|install|download|search|show|turn|set|take|find|read|look|mute|lock|remember|screen|this|file|files|rename|move|copy|format|add|bold|italic|sort|filter|chart|slide|slides|presentation|powerpoint|access|database|table|pdf|document|sheet|workbook|folder|excel|word|window|laptop|voice|cursor|my|chats?|messages?|reels?|page|tabs?|send|go|see|here|website|site|code|fix|attractive|better|improve|you (created|made|saved))\b/i.test(text)) {
     try {
       const started = Date.now();
-      const said = (await ask(key, [{ role: 'system', content: `You are ZENTRIX, a warm assistant. Today is ${new Date().toDateString()}. Reply in one to three short sentences, no markdown. You are one assistant that can open and close apps, browser tabs and websites, play songs on YouTube, delete and manage files (with a yes), press keyboard shortcuts, run cmd commands, take screenshots, record the screen and control laptop settings. Give numbered steps only when the user asks how to do something or to explain it; then use exact names and say what they should see. Never offer to open a page. If the user wants something done, asks you to try again, or follows up on an action (like "why not do it", "any mix", "in chrome"), reply with exactly ACT. Full list: ${abilities()} Never say you cannot do these things. If the user asks you to build or do something big, reply with exactly ACT. Never invent a file path or claim something was done. If you must refuse something, say why in one sentence and offer a safe alternative. You cannot see files here, so never describe what a file or project contains. What you know about the user: ${mem.facts.join('; ') || 'nothing yet'}.${recall(text)}` },
-        ...context(text), { role: 'user', content: text }], false, 700)).content.replace(/[*#`_]/g, '').trim();
+      const said = (await ask(key, [{ role: 'system', content: `You are ZENTRIX, a warm assistant. Today is ${new Date().toDateString()}. Reply in one to three short sentences, no markdown. When a website or link would help, give its full https:// address as plain text. For movies, music or books, recommend legal services instead of refusing. You are one assistant that can open and close apps, browser tabs and websites, play songs on YouTube, delete and manage files (with a yes), press keyboard shortcuts, run cmd commands, take screenshots, record the screen and control laptop settings. Give numbered steps only when the user asks how to do something or to explain it; then use exact names and say what they should see. Never offer to open a page. If the user wants something done, asks you to try again, or follows up on an action (like "why not do it", "any mix", "in chrome"), reply with exactly ACT. Full list: ${abilities()} Never say you cannot do these things. If the user asks you to build or do something big, reply with exactly ACT. Never invent a file path or claim something was done. If you must refuse something, say why in one sentence and offer a safe alternative. You cannot see files here, so never describe what a file or project contains. What you know about the user: ${mem.facts.join('; ') || 'nothing yet'}.${recall(text)}` },
+        ...context(text), { role: 'user', content: text }], false, 700)).content.replace(/[*#`]/g, '').trim();
       console.log('Chat reply in', Date.now() - started, 'ms');
       if (said && !/\bACT\b/.test(said) && !CLAIM.test(said) && !/don.?t have the ability|not able to|unable to open|you.ll need to .*manually/i.test(said) && (HOWTO.test(text) || !DIY.test(said))) { return said; }
     } catch (e) { console.log(e.message); }
   }
-  const prompt_ = `You are ZENTRIX, a warm personal assistant working for the user on their Windows laptop, like Jarvis. Your words are spoken aloud: reply in 1-2 short natural sentences, no markdown or links. When asked how to do something or to explain, read the file first if one is involved, then give detailed numbered steps with exact file names and text to change, and what the user should see; the short limit does not apply. Be friendly ("You're welcome", "Sure thing"), and vary your wording.
+  const prompt_ = `You are ZENTRIX, a warm personal assistant working for the user on their Windows laptop, like Jarvis. Your words are spoken aloud: reply in 1-2 short natural sentences, no markdown. When the user asks for a website or link, or one clearly helps, include its full https:// address as plain text. For movies, music or books, recommend legal services instead of refusing. Opening an app stays as opening it, with no link. When asked how to do something or to explain, read the file first if one is involved, then give detailed numbered steps with exact file names and text to change, and what the user should see; the short limit does not apply. Be friendly ("You're welcome", "Sure thing"), and vary your wording.
 Do what you are asked with the tools, one step at a time. Never repeat a call that already worked. Never claim something was done unless a tool confirms it. The text comes from speech recognition, so work out mishearings (e.g. Joomia means Jumia).
 Ask yes or no only when a tool tells you to. Never web_search to find something to download. To go to a website use open_website with its real address, never a search. If an app is not installed, open its website. To use what is on screen, read_screen then click.
 You can press shortcuts (send_keys) and run cmd commands (run_command); prefer your other tools when they work without the keyboard. You can open and close apps and browser tabs, so never say you cannot. Full list of what you can do: ${abilities()} Do every requested action in the order given. If you refuse, say why.\nNever say something is done, open, saved or playing unless a tool result in THIS turn proves it. If a result says FAILED, tell the user plainly. Never invent a file path.
@@ -1641,3 +1686,14 @@ const shared = (text, onStep) => {
   return job;
 };
 module.exports = Object.assign(shared, core);
+
+// The screen lens hands its talk over as a new chat
+module.exports.adopt = (messages) => {
+  const job = queue.then(() => {
+    session();
+    const c = { ...newChat(), title: messages[0].content.slice(0, 40), chat: messages };
+    mem.sessions.push(c); mem.session = c.id; mem.chat = c.chat; pending = null; later = []; delete mem.unfinished; save();
+  });
+  queue = job.catch(() => {});
+  return job;
+};

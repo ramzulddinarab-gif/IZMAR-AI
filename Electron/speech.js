@@ -58,7 +58,7 @@ module.exports = function createSpeech(dir) {
     },
   });
   let stream = kws.createStream();
-  return {
+  return (module.exports.current = { // shared with the screen lens
     setVocabulary(names) { vocabulary = names.filter((n) => n.length < 25 && !/uninstall|help|readme/i.test(n)).join(', '); },
     heardWakeWord(samples) {
       stream.acceptWaveform({ sampleRate: 16000, samples });
@@ -81,5 +81,5 @@ module.exports = function createSpeech(dir) {
       await asr.decodeAsync(s);
       return asr.getResult(s).text.trim();
     },
-  };
+  });
 };

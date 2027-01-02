@@ -1,0 +1,205 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;height:100vh;overflow:hidden;cursor:crosshair;user-select:none;font:14px/1.5 Segoe UI,sans-serif;color:#e5f3ff;background:#000}
+  #shot{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+  #shade{position:fixed;inset:0;background:#040b1666}
+  #sel{display:none;position:fixed;border:2px solid #32b8ff;border-radius:4px;box-shadow:0 0 0 9999px #040b1699;pointer-events:none}
+  #tip{position:fixed;top:18px;left:50%;transform:translateX(-50%);background:#040b16;border:1px solid #1d5a80;border-radius:20px;padding:7px 16px;white-space:nowrap}
+  #card{display:none;position:fixed;width:420px;max-width:calc(100vw - 24px);cursor:default;background:#040b16;border:1px solid #1d5a80;border-radius:14px;padding:12px}
+  #answer{max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;margin-bottom:10px}
+  #answer:empty{display:none}
+  #drag{display:flex;justify-content:center;margin:-8px 0 6px;padding:4px;cursor:grab;color:#7893ab;touch-action:none}
+  #drag:active{cursor:grabbing}
+  ::-webkit-scrollbar{width:8px;background:transparent}
+  ::-webkit-scrollbar-thumb{background:#ffffff33;border-radius:8px}
+  #mic.on{background:#7a1f2b;border-color:#ff6b7d;color:#fff}
+  sup,sub{font-size:.72em;line-height:0}
+  #status{display:none;align-items:center;gap:8px;margin-bottom:10px;color:#7fd4ff}
+  #status svg{animation:spin 1s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
+  #time{margin-left:auto;color:#7893ab}
+  @media (prefers-reduced-motion:reduce){#status svg{animation:none}}
+  button svg{display:block}
+  #quick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px} #quick button{padding:3px 10px;font-size:13px}
+  input{width:100%;background:#0d1a29;color:#f0f8ff;border:1px solid #1b5278;border-radius:10px;padding:9px 10px;font:inherit}
+  .row{display:flex;gap:8px;margin-top:8px}
+  button{background:#0b2540;color:#9bdfff;border:1px solid #1d5a80;border-radius:10px;padding:6px 12px;cursor:pointer;font:inherit}
+  button:hover,button:focus-visible,input:focus{border-color:#32b8ff;outline:none}
+  #go{background:#087fc2;color:#fff} #close{margin-left:auto}
+</style>
+<img id="shot" alt=""><div id="shade"></div><div id="sel"></div>
+<div id="tip">Drag over anything to ask about it. Esc cancels.</div>
+<div id="card">
+  <div id="drag" title="Drag to move" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="1"/><circle cx="19" cy="9" r="1"/><circle cx="5" cy="9" r="1"/><circle cx="12" cy="15" r="1"/><circle cx="19" cy="15" r="1"/><circle cx="5" cy="15" r="1"/></svg></div>
+  <div id="status" role="status"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span id="doing"></span><span id="time"></span></div>
+  <div id="answer" aria-live="polite"></div>
+  <div id="quick"><button data-ask="Explain this simply.">Explain</button><button data-ask="Solve this and show the key steps.">Solve</button><button data-ask="Translate the text into English. If it is already English, translate it into Kiswahili.">Translate</button><button data-ask="Summarise this in a few short points.">Summarise</button></div>
+  <input id="q" placeholder="Ask about this, or press Enter to explain it">
+  <div class="row"><button id="go" title="Ask" aria-label="Ask"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/><path d="M6 12h16"/></svg></button><button id="copy" title="Copy answer" aria-label="Copy answer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button><button id="read" title="Read aloud" aria-label="Read aloud"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button><button id="mic" title="Speak your question" aria-label="Speak your question"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button><button id="more" title="Continue in side panel" aria-label="Continue in side panel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg></button><button id="close" title="Close (Esc)" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let start = null, area = null, busy = false, turn = 0;
+  lens.onShot((url) => { $('shot').onload = () => lens.ready(); $('shot').src = url; });
+  const box = (e) => ({ x: Math.min(start.x, e.clientX), y: Math.min(start.y, e.clientY), w: Math.abs(e.clientX - start.x), h: Math.abs(e.clientY - start.y) });
+  const draw = (b) => Object.assign($('sel').style, { display: 'block', left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+  document.onmousedown = (e) => {
+    if (e.button || $('card').contains(e.target)) return;
+    start = { x: e.clientX, y: e.clientY }; turn++; busy = false;
+    $('card').style.display = 'none'; $('shade').style.display = 'none'; $('tip').style.display = 'none'; draw(box(e));
+  };
+  document.onmousemove = (e) => { if (start) draw(box(e)); };
+  document.onmouseup = (e) => {
+    if (!start) return;
+    const b = box(e); start = null;
+    if (b.w < 10 || b.h < 10) { $('sel').style.display = 'none'; $('shade').style.display = 'block'; return; }
+    area = { x: b.x / innerWidth, y: b.y / innerHeight, w: b.w / innerWidth, h: b.h / innerHeight };
+    dropMic(); hush(); exact = false; working(false); show(''); $('q').value = '';
+    const card = $('card'); card.style.display = 'block';
+    card.style.left = Math.max(12, Math.min(b.x, innerWidth - card.offsetWidth - 12)) + 'px';
+    const below = b.y + b.h + 10, room = innerHeight - below > innerHeight * 0.55;
+    card.style.top = room ? below + 'px' : 'auto'; card.style.bottom = room ? 'auto' : '12px';
+    $('q').focus();
+  };
+  // Powers are raised instead of shown with ^
+  let raw = '', clock;
+  let exact = false; // copied text is shown exactly as it is
+  function show(text) {
+    raw = text;
+    if (exact) { $('answer').textContent = text; return; }
+    const parts = text.split(/([\^_](?:\{[^{}]*\}|\([^()]*\)|[+-]?\d+(?:\.\d+)?|[A-Za-z](?![A-Za-z])))/);
+    $('answer').replaceChildren(...parts.map((p, i) => {
+      if (!(i % 2)) return document.createTextNode(p);
+      const s = document.createElement(p[0] === '^' ? 'sup' : 'sub'); s.textContent = p.slice(1).replace(/^[({]|[)}]$/g, ''); return s;
+    }));
+  }
+  const SMALL = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', n: 'ⁿ', '(': '⁽', ')': '⁾' };
+  const plain = (text) => text.replace(/_(\d)/g, (a, d) => '₀₁₂₃₄₅₆₇₈₉'[d]).replace(/\^(\{[^{}]*\}|\([^()]*\)|[+-]?\d+|n)/g, (all, p) => {
+    const inner = p.startsWith('{') ? p.slice(1, -1) : p;
+    return [...inner].every((c) => SMALL[c]) ? [...inner].map((c) => SMALL[c]).join('') : all;
+  });
+  // What is really happening, with the seconds passed
+  const doing = (text) => { $('doing').textContent = text; };
+  function working(on) {
+    clearInterval(clock); $('status').style.display = on ? 'flex' : 'none';
+    if (!on) return;
+    const since = Date.now(), tick = () => { $('time').textContent = Math.round((Date.now() - since) / 1000) + 's'; };
+    tick(); clock = setInterval(tick, 1000);
+  }
+  lens.onStep(doing);
+  let streamed = false;
+  lens.onPart((id, text) => { if (id === turn && busy) { streamed = true; show(text); } });
+  // If the answer arrives in one piece, write it out word by word
+  async function reveal(text, mine) {
+    const words = text.split(/(?<=\s)/), step = Math.max(1, Math.ceil(words.length / 40));
+    for (let i = step; i < words.length && mine === turn; i += step) { show(words.slice(0, i).join('')); await new Promise((r) => setTimeout(r, 30)); }
+    if (mine === turn) show(text);
+  }
+  async function ask(preset, mode) {
+    if (busy || !area) return;
+    const mine = ++turn; busy = true; streamed = false; hush();
+    const question = preset || $('q').value.trim();
+    exact = mode === 'text';
+    $('q').value = ''; show(''); doing('Starting'); working(true);
+    let reply;
+    try { reply = await lens.ask(area, question, mode, mine); } catch (e) { reply = { ok: false, text: 'Could not ask: ' + e.message }; }
+    if (mine !== turn) return;
+    working(false);
+    if (!reply.ok) exact = false;
+    if (streamed || !reply.ok) show(reply.text); else await reveal(reply.text, mine);
+    if (mine !== turn) return;
+    busy = false; $('q').placeholder = 'Ask a follow-up'; $('q').focus();
+    if (mode === 'text' && reply.ok) { lens.copy(reply.text); $('q').placeholder = 'Text copied'; }
+  }
+  // Read aloud, in the voice chosen for Zentrix
+  const speaker = $('read').innerHTML;
+  function hush() { speechSynthesis.cancel(); $('read').innerHTML = speaker; }
+  speechSynthesis.getVoices();
+  $('read').onclick = async () => {
+    if (speechSynthesis.speaking) return hush();
+    if (!raw || busy) return;
+    const said = exact ? raw : raw.replace(/\^2(?!\d)/g, ' squared').replace(/\^3(?!\d)/g, ' cubed').replace(/\^/g, ' to the power ').replace(/_/g, ' ').replace(/×/g, ' times ');
+    const words = new SpeechSynthesisUtterance(said);
+    const want = (await lens.voice()) === 'male' ? /david|mark|george|\bmale/i : /zira|hazel|susan|female/i;
+    const voice = speechSynthesis.getVoices().find((v) => want.test(v.name));
+    if (voice) words.voice = voice;
+    words.onend = () => { $('read').innerHTML = speaker; };
+    speechSynthesis.speak(words);
+    $('read').innerHTML = STOP;
+  };
+  window.onbeforeunload = () => speechSynthesis.cancel();
+  for (const b of document.querySelectorAll('[data-ask]')) b.onclick = () => ask(b.dataset.ask);
+  $('more').onclick = async () => {
+    if (busy) return;
+    hush();
+    try { if (!(await lens.carryOn())) $('q').placeholder = 'Ask something first, then continue'; }
+    catch (e) { $('q').placeholder = 'Could not open the side panel'; console.error(e); }
+  };
+  // Voice: click to speak, click again to stop. The words land in the box for you to check
+  const mic = $('mic'), micIcon = mic.innerHTML;
+  const STOP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+  let rec = null, starting = false;
+  function dropMic() {
+    if (!rec) return null;
+    const r = rec; rec = null;
+    r.stream.getTracks().forEach((t) => t.stop()); r.node.disconnect(); r.ctx.close();
+    mic.innerHTML = micIcon; mic.classList.remove('on'); $('q').placeholder = 'Ask about this, or press Enter to explain it';
+    return r.parts;
+  }
+  mic.onclick = async () => {
+    if (starting) return;
+    hush();
+    if (rec) {
+      const parts = dropMic(), mine = turn;
+      const all = new Float32Array(parts.reduce((n, c) => n + c.length, 0));
+      parts.reduce((at, c) => { all.set(c, at); return at + c.length; }, 0);
+      mic.disabled = true; $('q').placeholder = 'Transcribing…';
+      let hint = 'I did not catch any speech';
+      try {
+        const heard = await lens.transcribe(all);
+        if (mine === turn && heard) { $('q').value = `${$('q').value} ${heard}`.trim(); hint = 'Press Enter to ask'; }
+      } catch (e) { hint = 'Could not transcribe. Try again'; }
+      mic.disabled = false; $('q').placeholder = hint; $('q').focus();
+      return;
+    }
+    starting = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext({ sampleRate: 16000 }), node = ctx.createScriptProcessor(4096, 1, 1), parts = [];
+      node.onaudioprocess = (e) => { if (parts.length < 235) parts.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
+      await ctx.resume();
+      rec = { stream, ctx, node, parts };
+      mic.innerHTML = STOP; mic.classList.add('on'); $('q').placeholder = 'Listening… click stop when done';
+    } catch (e) { $('q').placeholder = 'Microphone problem: ' + e.message; }
+    starting = false;
+  };
+  // Drag the box by its handle. It always stays on the screen, even when a long answer makes it taller
+  let grab = null;
+  function move(x, y) {
+    const card = $('card');
+    card.style.left = Math.max(0, Math.min(x, innerWidth - card.offsetWidth)) + 'px';
+    card.style.top = Math.max(0, Math.min(y, innerHeight - card.offsetHeight)) + 'px';
+    card.style.bottom = 'auto';
+  }
+  $('drag').onpointerdown = (e) => {
+    if (e.button) return;
+    const at = $('card').getBoundingClientRect();
+    grab = { x: e.clientX - at.left, y: e.clientY - at.top };
+    $('drag').setPointerCapture(e.pointerId);
+  };
+  $('drag').onpointermove = (e) => { if (grab) move(e.clientX - grab.x, e.clientY - grab.y); };
+  $('drag').onpointerup = $('drag').onpointercancel = () => { grab = null; };
+  new ResizeObserver(() => { const at = $('card').getBoundingClientRect(); if (at.height && at.bottom > innerHeight) move(at.left, at.top); }).observe($('card'));
+  $('go').onclick = () => ask();
+  $('q').onkeydown = (e) => { if (e.key === 'Enter') ask(); };
+  $('copy').onclick = () => {
+    if (!raw) return;
+    lens.copy(exact ? raw : plain(raw));
+    const icon = $('copy').innerHTML;
+    $('copy').textContent = '✓'; setTimeout(() => { $('copy').innerHTML = icon; }, 1000);
+  };
+  $('close').onclick = () => lens.close();
+  document.onkeydown = (e) => { if (e.key === 'Escape') lens.close(); };
+</script>
